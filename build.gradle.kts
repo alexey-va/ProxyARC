@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "ru.arc"
-version = "1.0.23"
+version = "1.0.24"
 description = "ProxyARC Velocity plugin"
 
 val arcCoreVersion = "2.7.84"
@@ -49,6 +49,8 @@ dependencies {
     compileOnly("net.luckperms:api:5.4")
     testImplementation("net.luckperms:api:5.4")
     compileOnly("com.gitlab.ruany:LiteBansAPI:0.5.0")
+    compileOnly("com.github.NEZNAMY:TAB-API:6.1.2")
+    testImplementation("com.github.NEZNAMY:TAB-API:6.1.2")
 
     implementation(kotlin("stdlib"))
     implementation("net.dv8tion:JDA:6.5.0") {

@@ -11,6 +11,8 @@ import ru.arc.join.JoinAnnouncementService
 import ru.arc.join.RedisJoinMessageSource
 import ru.arc.join.VelocityJoinAnnouncementSink
 import ru.arc.join.VelocityProxyLifecycle
+import ru.arc.playerseat.SEAT_NAME_TAG_CHANNEL
+import ru.arc.playerseat.SeatNameTagListener
 import ru.arc.velocity.Velocity
 import ru.arc.velocity.listeners.ChatListener
 import ru.arc.velocity.listeners.CommandVisibilityListener
@@ -26,6 +28,7 @@ object ListenersModule : PluginModule {
     override val priority = 90
 
     private var eventsChatIsolation: ArcEventsChatIsolation? = null
+    private var seatNameTags: AutoCloseable? = null
     private val registeredListeners = mutableListOf<Any>()
 
     override fun init() {
@@ -58,6 +61,17 @@ object ListenersModule : PluginModule {
         register(RestartKickListener())
         register(ConnectionDiagnosticsListener(Velocity.requireLogger(), Velocity.isShuttingDown::get))
         register(CommandVisibilityListener())
+        if (server.pluginManager.isLoaded("tab")) {
+            try {
+                Class.forName("me.neznamy.tab.api.TabAPI", false, plugin.javaClass.classLoader)
+                val seats = SeatNameTagListener(server, Tasks.scheduler)
+                seatNameTags = seats
+                server.channelRegistrar.register(SEAT_NAME_TAG_CHANNEL)
+                register(seats)
+            } catch (missing: ClassNotFoundException) {
+                Velocity.requireLogger().warn("TAB API is unavailable for player seat nametags", missing)
+            }
+        }
     }
 
     override fun shutdown() {
@@ -65,6 +79,11 @@ object ListenersModule : PluginModule {
         eventsChatIsolation?.clear()
         registeredListeners.forEach { server?.eventManager?.unregisterListener(Velocity.plugin, it) }
         registeredListeners.clear()
+        seatNameTags?.let { seats ->
+            server?.channelRegistrar?.unregister(SEAT_NAME_TAG_CHANNEL)
+            seats.close()
+        }
+        seatNameTags = null
         server?.channelRegistrar?.unregister(ArcEventsChatIsolation.CHANNEL)
         eventsChatIsolation = null
         Velocity.eventsChatIsolation = null

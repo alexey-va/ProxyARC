@@ -11,6 +11,7 @@ import com.velocitypowered.api.event.proxy.ProxyReloadEvent
 import com.velocitypowered.api.event.proxy.ProxyShutdownEvent
 import com.velocitypowered.api.command.CommandSource
 import com.velocitypowered.api.command.CommandMeta
+import com.velocitypowered.api.plugin.Dependency
 import com.velocitypowered.api.plugin.Plugin
 import com.velocitypowered.api.plugin.annotation.DataDirectory
 import com.velocitypowered.api.proxy.ProxyServer
@@ -72,7 +73,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 @Plugin(
     id = "proxyarc",
     name = "ProxyARC",
-    version = "1.0.23",
+    version = "1.0.24",
+    dependencies = [Dependency(id = "tab", optional = true)],
 )
 class Velocity @Inject constructor(
     private val server: ProxyServer,
