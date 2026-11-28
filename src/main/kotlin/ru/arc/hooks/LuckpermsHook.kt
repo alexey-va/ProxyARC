@@ -32,6 +32,14 @@ class LuckpermsHook(private val luckPerms: () -> LuckPerms = { LuckPermsProvider
         return api.userManager.loadUser(identity.uuid).thenApply { currentActor() }
     }
 
+    internal fun hasPermissions(uuid: UUID, permissions: Set<String>): CompletableFuture<Boolean> {
+        val api = luckPerms()
+        return api.userManager.loadUser(uuid).thenApply { user ->
+            val data = user.cachedData.getPermissionData(effectiveQueryOptions(api, user))
+            permissions.all { data.checkPermission(it).asBoolean() }
+        }
+    }
+
     fun getChatMeta(uuid: UUID): CompletableFuture<ExternalChatMeta> =
         luckPerms().userManager.loadUser(uuid).thenApply { user ->
             val meta = user.cachedData.metaData

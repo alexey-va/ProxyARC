@@ -12,6 +12,7 @@ import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -121,6 +122,7 @@ internal fun interface PortalHttpGetTransport {
         endpoint: URI,
         bearerToken: String,
         timeoutMillis: Long,
+        maxResponseBytes: Int,
     ): CompletionStage<PortalHttpGetResponse>
 }
 
@@ -137,6 +139,7 @@ internal class JdkPortalHttpGetTransport(
         endpoint: URI,
         bearerToken: String,
         timeoutMillis: Long,
+        maxResponseBytes: Int,
     ): CompletionStage<PortalHttpGetResponse> {
         val request =
             HttpRequest.newBuilder(endpoint)
@@ -148,7 +151,7 @@ internal class JdkPortalHttpGetTransport(
         val boundedBody =
             HttpResponse.BodyHandlers.limiting(
                 HttpResponse.BodyHandlers.ofString(),
-                MAX_OUTBOUND_RESPONSE_BYTES.toLong(),
+                maxResponseBytes.toLong(),
             )
         return client.sendAsync(request, boundedBody)
             .thenApply { response -> PortalHttpGetResponse(response.statusCode(), response.body()) }
@@ -248,6 +251,7 @@ class PortalBridgeService internal constructor(
                     endpoint = URI.create(config.baseUrl + OUTBOUND_PATH),
                     bearerToken = config.bridgeToken,
                     timeoutMillis = config.requestTimeoutMillis,
+                    maxResponseBytes = MAX_OUTBOUND_RESPONSE_BYTES,
                 )
         } catch (error: Exception) {
             outboundPollInFlight.set(false)
@@ -270,6 +274,25 @@ class PortalBridgeService internal constructor(
         }
         return PortalOutboundPollStart.STARTED
     }
+
+    /** These skin outbox calls run only on the single bounded skin worker. */
+    internal fun readSkinOutbox(revision: UUID? = null): PortalHttpGetResponse {
+        val path = if (revision == null) SKIN_OUTBOUND_PATH else "$SKIN_OUTBOUND_PATH/$revision"
+        return getTransport.get(
+            endpoint = URI.create(config.baseUrl + path),
+            bearerToken = config.bridgeToken,
+            timeoutMillis = config.requestTimeoutMillis,
+            maxResponseBytes = if (revision == null) MAX_SKIN_OUTBOX_RESPONSE_BYTES else 1024,
+        ).toCompletableFuture().get(config.requestTimeoutMillis, TimeUnit.MILLISECONDS)
+    }
+
+    internal fun acknowledgeSkin(revision: UUID, outcome: PortalSkinAck): Int =
+        transport.post(
+            endpoint = URI.create(config.baseUrl + "$SKIN_OUTBOUND_PATH/$revision/ack"),
+            bearerToken = config.bridgeToken,
+            jsonBody = gson.toJson(outcome.payload()),
+            timeoutMillis = config.requestTimeoutMillis,
+        ).toCompletableFuture().get(config.requestTimeoutMillis, TimeUnit.MILLISECONDS)
 
     internal fun inFlightCount(): Int = inFlight.get()
 
@@ -415,6 +438,7 @@ class PortalBridgeService internal constructor(
 
     private companion object {
         const val OUTBOUND_PATH = "/api/v1/integrations/chat/outbox"
+        const val SKIN_OUTBOUND_PATH = "/api/v1/integrations/skins/outbox"
         const val MAX_OUTBOUND_MESSAGES = 50
         val PLAYER_NAME = Regex("^[A-Za-z0-9_]{3,16}$")
     }

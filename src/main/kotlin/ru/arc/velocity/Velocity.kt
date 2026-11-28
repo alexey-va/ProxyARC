@@ -74,7 +74,10 @@ import java.util.concurrent.atomic.AtomicBoolean
     id = "proxyarc",
     name = "ProxyARC",
     version = "1.0.24",
-    dependencies = [Dependency(id = "tab", optional = true)],
+    dependencies = [
+        Dependency(id = "tab", optional = true),
+        Dependency(id = "skinsrestorer", optional = true),
+    ],
 )
 class Velocity @Inject constructor(
     private val server: ProxyServer,

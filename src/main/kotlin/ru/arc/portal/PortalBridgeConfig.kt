@@ -37,6 +37,9 @@ open class PortalBridgeConfig(
     open val outboundExternalFormat: String
         get() = config.string("outbound.external-format", "%player_name% » %message%").trim()
 
+    open val skinsEnabled: Boolean
+        get() = config.bool("skins.enabled", false)
+
     open val connectTimeoutMillis: Long
         get() = config.durationMillis("connect-timeout", 5_000L).coerceIn(1_000L, 30_000L)
 

@@ -104,7 +104,7 @@ class PortalBridgeServiceTest : FreeSpec({
         val posts = mutableListOf<RecordedRequest>()
         val gets = mutableListOf<RecordedGet>()
         val deliveries = mutableListOf<PortalOutboundChatMessage>()
-        val getTransport = PortalHttpGetTransport { endpoint, token, _ ->
+        val getTransport = PortalHttpGetTransport { endpoint, token, _, _ ->
             gets += RecordedGet(endpoint, token)
             CompletableFuture.completedFuture(
                 PortalHttpGetResponse(
@@ -145,7 +145,7 @@ class PortalBridgeServiceTest : FreeSpec({
                 config = TestPortalBridgeConfig(),
                 logger = mockk<Logger>(relaxed = true),
                 transport = PortalHttpTransport { _, _, _, _ -> CompletableFuture.completedFuture(204) },
-                getTransport = PortalHttpGetTransport { _, _, _ -> response },
+                getTransport = PortalHttpGetTransport { _, _, _, _ -> response },
             )
 
         service.pollOutboundChat { deliveries += 1; true } shouldBe PortalOutboundPollStart.STARTED
@@ -163,7 +163,7 @@ class PortalBridgeServiceTest : FreeSpec({
                 config = TestPortalBridgeConfig(),
                 logger = mockk<Logger>(relaxed = true),
                 transport = PortalHttpTransport { _, _, _, _ -> CompletableFuture.completedFuture(204) },
-                getTransport = PortalHttpGetTransport { _, _, _ -> error("transport unavailable") },
+                getTransport = PortalHttpGetTransport { _, _, _, _ -> error("transport unavailable") },
             )
 
         service.pollOutboundChat { true } shouldBe PortalOutboundPollStart.FAILED_TO_START
@@ -178,7 +178,7 @@ class PortalBridgeServiceTest : FreeSpec({
                 logger = mockk<Logger>(relaxed = true),
                 transport = PortalHttpTransport { _, _, _, _ -> CompletableFuture.completedFuture(204) },
                 getTransport =
-                    PortalHttpGetTransport { _, _, _ ->
+                    PortalHttpGetTransport { _, _, _, _ ->
                         CompletableFuture.completedFuture(PortalHttpGetResponse(200, "x".repeat(64 * 1024 + 1)))
                     },
             )

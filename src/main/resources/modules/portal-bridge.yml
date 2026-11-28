@@ -9,6 +9,10 @@ outbound:
   poll-interval: 2s
   minecraft-format: "<dark_aqua>Сайт</dark_aqua> <dark_gray>| <gray>%player_name% <dark_gray>» <white>%message%"
   external-format: "%player_name% » %message%"
+skins:
+  # Before enabling on Velocity, apply SkinsRestorer's api.mineskinSecretSkins: true
+  # and reload SkinsRestorer. Uploaded PNGs use its configured MineSkin service.
+  enabled: false
 connect-timeout: 5s
 request-timeout: 8s
 max-in-flight: 32

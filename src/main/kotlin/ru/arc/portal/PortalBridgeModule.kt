@@ -4,12 +4,15 @@ import org.slf4j.LoggerFactory
 import ru.arc.core.LifecycleTaskScope
 import ru.arc.core.PluginModule
 import ru.arc.velocity.Velocity
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 object PortalBridgeModule : PluginModule {
     override val name: String = "PortalBridge"
     override val priority: Int = 86
 
     private var tasks: LifecycleTaskScope? = null
+    private val skinWorkerBusy = AtomicBoolean(false)
 
     override fun init() {
         shutdown()
@@ -77,6 +80,7 @@ object PortalBridgeModule : PluginModule {
             scope.runTimerAsync(0, config.outboundPollIntervalTicks) {
                 service.pollOutboundChat(outboundDelivery::deliver)
             }
+            if (config.skinsEnabled) scheduleSkinOutbox(scope, service)
             log.info(
                 "Portal bridge ready presenceTicks={} identityTicks={} outboundPollTicks={}",
                 config.presenceIntervalTicks,
@@ -96,6 +100,35 @@ object PortalBridgeModule : PluginModule {
         tasks = null
         Velocity.portalBridge?.close()
         Velocity.portalBridge = null
+    }
+
+    private fun scheduleSkinOutbox(scope: LifecycleTaskScope, service: PortalBridgeService) {
+        val proxy = Velocity.requireProxyServer()
+        if (proxy.pluginManager.getPlugin("skinsrestorer").isEmpty || !hasSkinsRestorerApi()) {
+            log.warn("Portal skin delivery is unavailable because the SkinsRestorer API is missing")
+            return
+        }
+        val delivery = SkinsRestorerPortalSkins(
+            logger = log,
+            authorize = { uuid, permissions ->
+                Velocity.luckpermsHook?.hasPermissions(uuid, permissions)?.get(5, TimeUnit.SECONDS)
+            },
+            onlinePlayer = { uuid -> proxy.getPlayer(uuid).orElse(null) },
+        )
+        val token = scope.token()
+        val outbox = PortalSkinOutbox(service, log, skinWorkerBusy, { scope.isCurrent(token) }, delivery::deliver)
+        if (scope.runTimerAsync(token, 0, 100, outbox::poll) != null) {
+            log.info("Portal skin delivery ready")
+        }
+    }
+
+    private fun hasSkinsRestorerApi(): Boolean = try {
+        Class.forName("net.skinsrestorer.api.SkinsRestorerProvider", false, javaClass.classLoader)
+        true
+    } catch (_: ClassNotFoundException) {
+        false
+    } catch (_: LinkageError) {
+        false
     }
 
     private val log = LoggerFactory.getLogger(PortalBridgeModule::class.java)

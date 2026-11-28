@@ -24,6 +24,9 @@ repositories {
     maven("https://repo.rus-crafting.ru/grocermc/") {
         content { includeGroup("ru.ruscrafting.arc") }
     }
+    maven("https://repo.codemc.org/repository/maven-public/") {
+        content { includeGroup("net.skinsrestorer") }
+    }
     maven("https://repo.papermc.io/repository/maven-public/")
     maven("https://s01.oss.sonatype.org/content/repositories/snapshots/")
     maven("https://repo.minebench.de/")
@@ -48,6 +51,8 @@ dependencies {
     kapt("com.velocitypowered:velocity-api:3.3.0-SNAPSHOT")
     compileOnly("net.luckperms:api:5.4")
     testImplementation("net.luckperms:api:5.4")
+    compileOnly("net.skinsrestorer:skinsrestorer-api:15.12.6")
+    testImplementation("net.skinsrestorer:skinsrestorer-api:15.12.6")
     compileOnly("com.gitlab.ruany:LiteBansAPI:0.5.0")
     compileOnly("com.github.NEZNAMY:TAB-API:6.1.2")
     testImplementation("com.github.NEZNAMY:TAB-API:6.1.2")
