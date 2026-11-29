@@ -104,10 +104,11 @@ class PortalBridgeServiceTest : FreeSpec({
         val posts = mutableListOf<RecordedRequest>()
         val gets = mutableListOf<RecordedGet>()
         val deliveries = mutableListOf<PortalOutboundChatMessage>()
-        val getTransport = PortalHttpGetTransport { endpoint, token, _, _ ->
+        val responseTransport = PortalHttpResponseTransport { endpoint, token, _, _, body ->
+            body shouldBe null
             gets += RecordedGet(endpoint, token)
             CompletableFuture.completedFuture(
-                PortalHttpGetResponse(
+                PortalHttpResponse(
                     200,
                     """{"messages":[{"id":7,"sourceEventId":"website:event-7","channel":"game","authorUuid":"01234567-89ab-cdef-0123-456789abcdef","authorName":"Explorer","content":"Сообщение с сайта","createdAt":1800000000000}]}""",
                 ),
@@ -121,7 +122,7 @@ class PortalBridgeServiceTest : FreeSpec({
                     posts += RecordedRequest(endpoint, token, body)
                     CompletableFuture.completedFuture(204)
                 },
-                getTransport = getTransport,
+                responseTransport = responseTransport,
             )
 
         service.pollOutboundChat { message ->
@@ -138,20 +139,20 @@ class PortalBridgeServiceTest : FreeSpec({
     }
 
     "close prevents a pending outbound response from reaching chat sinks" {
-        val response = CompletableFuture<PortalHttpGetResponse>()
+        val response = CompletableFuture<PortalHttpResponse>()
         var deliveries = 0
         val service =
             PortalBridgeService(
                 config = TestPortalBridgeConfig(),
                 logger = mockk<Logger>(relaxed = true),
                 transport = PortalHttpTransport { _, _, _, _ -> CompletableFuture.completedFuture(204) },
-                getTransport = PortalHttpGetTransport { _, _, _, _ -> response },
+                responseTransport = PortalHttpResponseTransport { _, _, _, _, _ -> response },
             )
 
         service.pollOutboundChat { deliveries += 1; true } shouldBe PortalOutboundPollStart.STARTED
         service.pollOutboundChat { true } shouldBe PortalOutboundPollStart.ALREADY_RUNNING
         service.close()
-        response.complete(PortalHttpGetResponse(200, """{"messages":[]}"""))
+        response.complete(PortalHttpResponse(200, """{"messages":[]}"""))
 
         deliveries shouldBe 0
         service.pollOutboundChat { true } shouldBe PortalOutboundPollStart.CLOSED
@@ -163,7 +164,7 @@ class PortalBridgeServiceTest : FreeSpec({
                 config = TestPortalBridgeConfig(),
                 logger = mockk<Logger>(relaxed = true),
                 transport = PortalHttpTransport { _, _, _, _ -> CompletableFuture.completedFuture(204) },
-                getTransport = PortalHttpGetTransport { _, _, _, _ -> error("transport unavailable") },
+                responseTransport = PortalHttpResponseTransport { _, _, _, _, _ -> error("transport unavailable") },
             )
 
         service.pollOutboundChat { true } shouldBe PortalOutboundPollStart.FAILED_TO_START
@@ -177,9 +178,9 @@ class PortalBridgeServiceTest : FreeSpec({
                 config = TestPortalBridgeConfig(),
                 logger = mockk<Logger>(relaxed = true),
                 transport = PortalHttpTransport { _, _, _, _ -> CompletableFuture.completedFuture(204) },
-                getTransport =
-                    PortalHttpGetTransport { _, _, _, _ ->
-                        CompletableFuture.completedFuture(PortalHttpGetResponse(200, "x".repeat(64 * 1024 + 1)))
+                responseTransport =
+                    PortalHttpResponseTransport { _, _, _, _, _ ->
+                        CompletableFuture.completedFuture(PortalHttpResponse(200, "x".repeat(64 * 1024 + 1)))
                     },
             )
 

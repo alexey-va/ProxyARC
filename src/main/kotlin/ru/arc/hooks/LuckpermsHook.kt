@@ -35,6 +35,7 @@ class LuckpermsHook(private val luckPerms: () -> LuckPerms = { LuckPermsProvider
     internal fun hasPermissions(uuid: UUID, permissions: Set<String>): CompletableFuture<Boolean> {
         val api = luckPerms()
         return api.userManager.loadUser(uuid).thenApply { user ->
+            if (user.uniqueId != uuid) return@thenApply false
             val data = user.cachedData.getPermissionData(effectiveQueryOptions(api, user))
             permissions.all { data.checkPermission(it).asBoolean() }
         }

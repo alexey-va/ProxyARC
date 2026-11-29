@@ -7,12 +7,14 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -112,49 +114,59 @@ internal class JdkPortalHttpTransport(
     }
 }
 
-internal data class PortalHttpGetResponse(
+internal data class PortalHttpResponse(
     val statusCode: Int,
     val body: String,
 )
 
-internal fun interface PortalHttpGetTransport {
-    fun get(
+internal fun interface PortalHttpResponseTransport {
+    fun request(
         endpoint: URI,
         bearerToken: String,
         timeoutMillis: Long,
         maxResponseBytes: Int,
-    ): CompletionStage<PortalHttpGetResponse>
+        jsonBody: String?,
+    ): CompletionStage<PortalHttpResponse>
 }
 
-internal class JdkPortalHttpGetTransport(
+internal class JdkPortalHttpResponseTransport(
     connectTimeoutMillis: Long,
-) : PortalHttpGetTransport {
+) : PortalHttpResponseTransport {
     private val client =
         HttpClient.newBuilder()
             .connectTimeout(Duration.ofMillis(connectTimeoutMillis))
             .followRedirects(HttpClient.Redirect.NEVER)
             .build()
 
-    override fun get(
+    override fun request(
         endpoint: URI,
         bearerToken: String,
         timeoutMillis: Long,
         maxResponseBytes: Int,
-    ): CompletionStage<PortalHttpGetResponse> {
-        val request =
+        jsonBody: String?,
+    ): CompletionStage<PortalHttpResponse> {
+        val builder =
             HttpRequest.newBuilder(endpoint)
                 .timeout(Duration.ofMillis(timeoutMillis))
                 .header("Authorization", "Bearer $bearerToken")
                 .header("Accept", "application/json")
-                .GET()
-                .build()
-        val boundedBody =
-            HttpResponse.BodyHandlers.limiting(
-                HttpResponse.BodyHandlers.ofString(),
-                maxResponseBytes.toLong(),
-            )
-        return client.sendAsync(request, boundedBody)
-            .thenApply { response -> PortalHttpGetResponse(response.statusCode(), response.body()) }
+        if (jsonBody == null) {
+            val body = HttpResponse.BodyHandlers.limiting(HttpResponse.BodyHandlers.ofString(), maxResponseBytes.toLong())
+            return client.sendAsync(builder.GET().build(), body)
+                .thenApply { response -> PortalHttpResponse(response.statusCode(), response.body()) }
+        }
+
+        val request = builder.header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
+            .build()
+        val body = HttpResponse.BodyHandlers.limiting(HttpResponse.BodyHandlers.ofByteArray(), maxResponseBytes.toLong())
+        val response = client.sendAsync(request, body)
+        return response.thenApply {
+            val decoded = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(it.body())).toString()
+            PortalHttpResponse(it.statusCode(), decoded)
+        }.orTimeout(timeoutMillis, TimeUnit.MILLISECONDS).whenComplete { _, error ->
+            if (error is TimeoutException) response.cancel(true)
+        }
     }
 }
 
@@ -166,7 +178,7 @@ class PortalBridgeService internal constructor(
     private val config: PortalBridgeConfig,
     private val logger: Logger,
     private val transport: PortalHttpTransport = JdkPortalHttpTransport(config.connectTimeoutMillis),
-    private val getTransport: PortalHttpGetTransport = JdkPortalHttpGetTransport(config.connectTimeoutMillis),
+    private val responseTransport: PortalHttpResponseTransport = JdkPortalHttpResponseTransport(config.connectTimeoutMillis),
     private val gson: Gson = Common.gson,
 ) : AutoCloseable {
     private val closed = AtomicBoolean(false)
@@ -247,11 +259,12 @@ class PortalBridgeService internal constructor(
         }
         val request =
             try {
-                getTransport.get(
+                responseTransport.request(
                     endpoint = URI.create(config.baseUrl + OUTBOUND_PATH),
                     bearerToken = config.bridgeToken,
                     timeoutMillis = config.requestTimeoutMillis,
                     maxResponseBytes = MAX_OUTBOUND_RESPONSE_BYTES,
+                    jsonBody = null,
                 )
         } catch (error: Exception) {
             outboundPollInFlight.set(false)
@@ -276,13 +289,14 @@ class PortalBridgeService internal constructor(
     }
 
     /** These skin outbox calls run only on the single bounded skin worker. */
-    internal fun readSkinOutbox(revision: UUID? = null): PortalHttpGetResponse {
+    internal fun readSkinOutbox(revision: UUID? = null): PortalHttpResponse {
         val path = if (revision == null) SKIN_OUTBOUND_PATH else "$SKIN_OUTBOUND_PATH/$revision"
-        return getTransport.get(
+        return responseTransport.request(
             endpoint = URI.create(config.baseUrl + path),
             bearerToken = config.bridgeToken,
             timeoutMillis = config.requestTimeoutMillis,
             maxResponseBytes = if (revision == null) MAX_SKIN_OUTBOX_RESPONSE_BYTES else 1024,
+            jsonBody = null,
         ).toCompletableFuture().get(config.requestTimeoutMillis, TimeUnit.MILLISECONDS)
     }
 
@@ -293,6 +307,23 @@ class PortalBridgeService internal constructor(
             jsonBody = gson.toJson(outcome.payload()),
             timeoutMillis = config.requestTimeoutMillis,
         ).toCompletableFuture().get(config.requestTimeoutMillis, TimeUnit.MILLISECONDS)
+
+    internal fun claimPrivateMessages(): CompletableFuture<PortalHttpResponse> =
+        postPrivate("$PRIVATE_CHAT_PATH/claim", mapOf("limit" to PORTAL_PRIVATE_CLAIM_LIMIT), MAX_PORTAL_PRIVATE_BODY_BYTES)
+
+    internal fun acknowledgePrivateMessage(id: Long, state: PortalPrivateMessageState): CompletableFuture<PortalHttpResponse> =
+        postPrivate("$PRIVATE_CHAT_PATH/$id/ack", mapOf("state" to state.wireValue), 1024)
+
+    private fun postPrivate(path: String, payload: Any, maxResponseBytes: Int): CompletableFuture<PortalHttpResponse> {
+        if (closed.get()) return CompletableFuture.failedFuture(IllegalStateException("Portal bridge is closed"))
+        return responseTransport.request(
+            endpoint = URI.create(config.baseUrl + path),
+            bearerToken = config.bridgeToken,
+            timeoutMillis = config.requestTimeoutMillis,
+            maxResponseBytes = maxResponseBytes,
+            jsonBody = gson.toJson(payload),
+        ).toCompletableFuture()
+    }
 
     internal fun inFlightCount(): Int = inFlight.get()
 

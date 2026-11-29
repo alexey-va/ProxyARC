@@ -58,13 +58,13 @@ class PortalSkinOutboxTest : FreeSpec({
                 acknowledgements++
                 CompletableFuture.completedFuture(if (acknowledgements == 1) 503 else 204)
             },
-            getTransport = PortalHttpGetTransport { endpoint, token, _, maxBytes ->
+            responseTransport = PortalHttpResponseTransport { endpoint, token, _, maxBytes, _ ->
                 token shouldBe TestPortalBridgeConfig().bridgeToken
                 checks += endpoint.path
                 val initial = endpoint.path == PATH
                 maxBytes shouldBe if (initial) MAX_SKIN_OUTBOX_RESPONSE_BYTES else 1024
                 CompletableFuture.completedFuture(
-                    if (initial) PortalHttpGetResponse(200, batch()) else PortalHttpGetResponse(204, ""),
+                    if (initial) PortalHttpResponse(200, batch()) else PortalHttpResponse(204, ""),
                 )
             },
         )
@@ -102,12 +102,12 @@ class PortalSkinOutboxTest : FreeSpec({
             config = TestPortalBridgeConfig(),
             logger = mockk<Logger>(relaxed = true),
             transport = PortalHttpTransport { _, _, _, _ -> error("stale revision was acknowledged") },
-            getTransport = PortalHttpGetTransport { endpoint, _, _, _ ->
+            responseTransport = PortalHttpResponseTransport { endpoint, _, _, _, _ ->
                 if (endpoint.path == PATH) {
-                    CompletableFuture.completedFuture(PortalHttpGetResponse(200, batch()))
+                    CompletableFuture.completedFuture(PortalHttpResponse(200, batch()))
                 } else {
                     proofs++
-                    CompletableFuture.completedFuture(PortalHttpGetResponse(404, ""))
+                    CompletableFuture.completedFuture(PortalHttpResponse(404, ""))
                 }
             },
         )

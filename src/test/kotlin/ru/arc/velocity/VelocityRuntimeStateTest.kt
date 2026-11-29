@@ -13,6 +13,8 @@ import ru.arc.core.ModuleRegistry
 import ru.arc.core.Tasks
 import ru.arc.core.TestTaskScheduler
 import ru.arc.core.VelocityArcRuntime
+import ru.arc.portal.PORTAL_PRIVATE_CHANNEL
+import ru.arc.portal.PortalBridgeModule
 import java.nio.file.Files
 
 class VelocityRuntimeStateTest : FreeSpec({
@@ -65,6 +67,8 @@ class VelocityRuntimeStateTest : FreeSpec({
 
     "shutdown preserves a replaced command and retires all owners even when a module fails" {
         val server = mockk<ProxyServer>(relaxed = true)
+        val events = server.eventManager
+        val channels = server.channelRegistrar
         val logger = mockk<Logger>(relaxed = true)
         val plugin = Velocity(server, logger, dataPath)
         val commands = mutableMapOf<String, CommandMeta>()
@@ -92,18 +96,24 @@ class VelocityRuntimeStateTest : FreeSpec({
         try {
             plugin.onProxyInit(ProxyInitializeEvent())
             commands.keys shouldBe setOf("proxyarc", "verify", "discord", "telegram")
+            verify(exactly = 1) { events.register(plugin, PortalBridgeModule) }
+            verify(exactly = 1) { channels.register(PORTAL_PRIVATE_CHANNEL) }
             val replacement = mockk<CommandMeta>()
             commands["verify"] = replacement
             plugin.onProxyStop(ProxyShutdownEvent())
             plugin.onProxyStop(ProxyShutdownEvent())
             commands shouldBe mapOf("verify" to replacement)
-            verify(exactly = 1) { server.eventManager.unregisterListeners(plugin); ModuleRegistry.shutdownAllChecked() }
+            verify(exactly = 1) { events.unregisterListeners(plugin); ModuleRegistry.shutdownAllChecked() }
+            verify(exactly = 1) { channels.unregister(PORTAL_PRIVATE_CHANNEL) }
             Velocity.plugin shouldBe null
             Velocity.proxyServer shouldBe null
             shouldThrow<IllegalStateException> { Tasks.scheduler }
             every { ModuleRegistry.initAll() } throws IllegalStateException("injected startup failure")
             shouldThrow<IllegalStateException> { plugin.onProxyInit(ProxyInitializeEvent()) }.message shouldBe "injected startup failure"
-            verify(exactly = 2) { server.eventManager.unregisterListeners(plugin); ModuleRegistry.shutdownAllChecked() }
+            verify(exactly = 2) { events.unregisterListeners(plugin); ModuleRegistry.shutdownAllChecked() }
+            verify(exactly = 3) { events.register(plugin, PortalBridgeModule) }
+            verify(exactly = 3) { channels.register(PORTAL_PRIVATE_CHANNEL) }
+            verify(exactly = 1) { channels.unregister(PORTAL_PRIVATE_CHANNEL) }
             Velocity.plugin shouldBe null
             shouldThrow<IllegalStateException> { Tasks.scheduler }
             commands.clear()
@@ -115,7 +125,7 @@ class VelocityRuntimeStateTest : FreeSpec({
             }
             shouldThrow<IllegalStateException> { plugin.onProxyInit(ProxyInitializeEvent()) }.message shouldBe "injected partial registration failure"
             commands shouldBe emptyMap()
-            verify(exactly = 3) { server.eventManager.unregisterListeners(plugin); ModuleRegistry.shutdownAllChecked() }
+            verify(exactly = 3) { events.unregisterListeners(plugin); ModuleRegistry.shutdownAllChecked() }
         } finally {
             Tasks.reset()
             unmockkObject(ModuleRegistry)

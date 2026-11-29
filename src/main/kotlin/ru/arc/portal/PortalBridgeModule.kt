@@ -1,5 +1,10 @@
 package ru.arc.portal
 
+import com.velocitypowered.api.event.PostOrder
+import com.velocitypowered.api.event.Subscribe
+import com.velocitypowered.api.event.connection.PluginMessageEvent
+import com.velocitypowered.api.proxy.Player
+import com.velocitypowered.api.proxy.ServerConnection
 import org.slf4j.LoggerFactory
 import ru.arc.core.LifecycleTaskScope
 import ru.arc.core.PluginModule
@@ -13,6 +18,7 @@ object PortalBridgeModule : PluginModule {
 
     private var tasks: LifecycleTaskScope? = null
     private val skinWorkerBusy = AtomicBoolean(false)
+    @Volatile private var privateMessages: PortalPrivateMessages? = null
 
     override fun init() {
         shutdown()
@@ -80,6 +86,9 @@ object PortalBridgeModule : PluginModule {
             scope.runTimerAsync(0, config.outboundPollIntervalTicks) {
                 service.pollOutboundChat(outboundDelivery::deliver)
             }
+            val privateDelivery = PortalPrivateMessages(service, Velocity.requireProxyServer(), log)
+            privateMessages = privateDelivery
+            scope.runTimerAsync(config.outboundPollIntervalTicks, config.outboundPollIntervalTicks, privateDelivery::poll)
             if (config.skinsEnabled) scheduleSkinOutbox(scope, service)
             log.info(
                 "Portal bridge ready presenceTicks={} identityTicks={} outboundPollTicks={}",
@@ -96,10 +105,25 @@ object PortalBridgeModule : PluginModule {
     override fun reload() = init()
 
     override fun shutdown() {
+        privateMessages?.close()
+        privateMessages = null
         tasks?.close()
         tasks = null
         Velocity.portalBridge?.close()
         Velocity.portalBridge = null
+    }
+
+    /** Registered for the lifetime of Velocity, including bridge disable and reload. */
+    @Subscribe(order = PostOrder.FIRST, async = false)
+    fun onPluginMessage(event: PluginMessageEvent) {
+        if (event.identifier != PORTAL_PRIVATE_CHANNEL) return
+        event.result = PluginMessageEvent.ForwardResult.handled()
+
+        val source = event.source as? ServerConnection ?: return
+        val target = event.target as? Player ?: return
+        val delivery = privateMessages ?: return
+        val receipt = decodePortalPrivateReceipt(event.data) ?: return
+        delivery.acceptReceipt(source, target, receipt)
     }
 
     private fun scheduleSkinOutbox(scope: LifecycleTaskScope, service: PortalBridgeService) {

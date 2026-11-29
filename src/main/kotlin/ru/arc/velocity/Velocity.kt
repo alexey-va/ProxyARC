@@ -24,6 +24,7 @@ import ru.arc.ai.Assistant
 import ru.arc.ai.AssistantModule
 import ru.arc.ops.ProxyOpsHttpModule
 import ru.ruscrafting.votes.velocity.ProxyVotesModule
+import ru.arc.portal.PORTAL_PRIVATE_CHANNEL
 import ru.arc.portal.PortalBridgeModule
 import ru.arc.portal.PortalBridgeService
 import ru.arc.ai.tools.Tool
@@ -95,6 +96,7 @@ class Velocity @Inject constructor(
         isShuttingDown.set(false)
         pluginLogger.info("Initializing ProxyARC")
         try {
+            registerPortalPrivateChannel()
             VelocityArcRuntime.installScheduling(server, this)
             proxyRestartService =
                 ProxyRestartService(
@@ -114,7 +116,7 @@ class Velocity @Inject constructor(
             registerCommands()
             Tools.addTool(GetOnlinePlayers::class.java)
         } catch (failure: Throwable) {
-            stopRuntime()?.let { if (it !== failure) failure.addSuppressed(it) }
+            stopRuntime(keepPortalPrivateChannel = true)?.let { if (it !== failure) failure.addSuppressed(it) }
             pluginLogger.error("ProxyARC startup failed; owned resources were retired", failure)
             throw failure
         }
@@ -225,8 +227,13 @@ class Velocity @Inject constructor(
         stopRuntime()?.let { pluginLogger.error("ProxyARC shutdown did not complete cleanly", it) }
     }
 
+    private fun registerPortalPrivateChannel() {
+        server.eventManager.register(this, PortalBridgeModule)
+        server.channelRegistrar.register(PORTAL_PRIVATE_CHANNEL)
+    }
+
     /** Idempotent cleanup, including startup failure. Code replacement still requires proxy restart. */
-    private fun stopRuntime(): Throwable? {
+    private fun stopRuntime(keepPortalPrivateChannel: Boolean = false): Throwable? {
         if (!runtimeStarted) return null
         runtimeStarted = false
         isShuttingDown.set(true)
@@ -237,6 +244,9 @@ class Velocity @Inject constructor(
             }
         }
         attempt { server.eventManager.unregisterListeners(this) }
+        // Paper still trusts the proxy if another ProxyARC subsystem failed to start.
+        if (keepPortalPrivateChannel) attempt(::registerPortalPrivateChannel)
+        else attempt { server.channelRegistrar.unregister(PORTAL_PRIVATE_CHANNEL) }
         registeredCommands.forEach { metadata ->
             metadata.aliases.forEach { alias ->
                 attempt {
