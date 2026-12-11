@@ -23,6 +23,7 @@ class PortalBridgeServiceTest : FreeSpec({
                 transport = transport,
             )
         val playerId = UUID.fromString("01234567-89ab-cdef-0123-456789abcdef")
+        val hash = "ab".repeat(32)
 
         service.publishChat(
             PortalChatMessage(
@@ -33,6 +34,7 @@ class PortalBridgeServiceTest : FreeSpec({
                 authorName = "Explorer",
                 content = "Всем привет!",
                 createdAt = 1_800_000_000_000,
+                authorSkinHash = hash,
             ),
         ) shouldBe true
         service.publishPresence(
@@ -66,6 +68,7 @@ class PortalBridgeServiceTest : FreeSpec({
         chat["source"].asString shouldBe "minecraft"
         chat["channel"].asString shouldBe "game"
         chat["authorUuid"].asString shouldBe playerId.toString()
+        chat["authorSkinHash"].asString shouldBe hash
         val presence = JsonParser.parseString(requests[1].body).asJsonObject
         presence["players"].asJsonArray.single().asJsonObject["server"].asString shouldBe "survival"
         val identities = JsonParser.parseString(requests[2].body).asJsonObject
@@ -73,6 +76,44 @@ class PortalBridgeServiceTest : FreeSpec({
         identities["identities"].asJsonArray.single().asJsonObject["providerUserId"].asString shouldBe
             "900000000000000001"
         service.inFlightCount() shouldBe 0
+    }
+
+    "chat publication only includes skin hashes for Minecraft authors with a UUID" {
+        val requests = mutableListOf<RecordedRequest>()
+        val service =
+            PortalBridgeService(
+                config = TestPortalBridgeConfig(),
+                logger = mockk<Logger>(relaxed = true),
+                transport = PortalHttpTransport { endpoint, token, body, _ ->
+                    requests += RecordedRequest(endpoint, token, body)
+                    CompletableFuture.completedFuture(201)
+                },
+            )
+        val message = PortalChatMessage(
+            sourceEventId = "minecraft:event-2",
+            source = PortalChatSource.MINECRAFT,
+            channel = PortalChatChannel.GAME,
+            authorUuid = UUID.randomUUID(),
+            authorName = "Explorer",
+            content = "Всем привет!",
+            createdAt = 1_800_000_000_000,
+        )
+        service.publishChat(message) shouldBe true
+        service.publishChat(message.copy(sourceEventId = "minecraft:event-3", authorSkinHash = "AB".repeat(32))) shouldBe true
+        service.publishChat(
+            message.copy(sourceEventId = "discord:event-1", source = PortalChatSource.DISCORD, authorSkinHash = "ab".repeat(32)),
+        ) shouldBe true
+        service.publishChat(
+            message.copy(sourceEventId = "minecraft:event-4", authorUuid = null, authorSkinHash = "ab".repeat(32)),
+        ) shouldBe true
+
+        requests.size shouldBe 4
+        requests.forEach {
+            it.endpoint.path shouldBe "/api/v1/integrations/chat"
+            val chat = JsonParser.parseString(it.body).asJsonObject
+            chat.has("authorSkinHash") shouldBe false
+            chat["content"].asString shouldBe message.content
+        }
     }
 
     "saturation drops only the portal copy" {

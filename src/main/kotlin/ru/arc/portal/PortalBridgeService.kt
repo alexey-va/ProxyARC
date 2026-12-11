@@ -38,6 +38,7 @@ data class PortalChatMessage(
     val authorName: String,
     val content: String,
     val createdAt: Long,
+    val authorSkinHash: String? = null,
 )
 
 data class PortalPresencePlayer(
@@ -193,15 +194,19 @@ class PortalBridgeService internal constructor(
     fun publishChat(message: PortalChatMessage): Boolean {
         if (message.authorName.isBlank() || message.content.isBlank()) return false
         val payload =
-            mapOf(
-                "sourceEventId" to message.sourceEventId.take(128),
-                "source" to message.source.name.lowercase(),
-                "channel" to message.channel.name.lowercase(),
-                "authorUuid" to message.authorUuid?.toString(),
-                "authorName" to message.authorName.take(64),
-                "content" to message.content.take(500),
-                "createdAt" to message.createdAt,
-            )
+            buildMap {
+                put("sourceEventId", message.sourceEventId.take(128))
+                put("source", message.source.name.lowercase())
+                put("channel", message.channel.name.lowercase())
+                put("authorUuid", message.authorUuid?.toString())
+                put("authorName", message.authorName.take(64))
+                put("content", message.content.take(500))
+                put("createdAt", message.createdAt)
+                message.authorSkinHash?.takeIf {
+                    message.source == PortalChatSource.MINECRAFT && message.authorUuid != null &&
+                        MINECRAFT_TEXTURE_HASH.matches(it)
+                }?.let { put("authorSkinHash", it) }
+            }
         return publish("/api/v1/integrations/chat", payload)
     }
 

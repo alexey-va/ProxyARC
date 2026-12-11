@@ -15,6 +15,7 @@ import ru.arc.logging.ArcLogging
 import ru.arc.portal.PortalChatChannel
 import ru.arc.portal.PortalChatMessage
 import ru.arc.portal.PortalChatSource
+import ru.arc.portal.chatAuthorSkinHash
 import ru.arc.velocity.Velocity
 import java.util.UUID
 
@@ -73,6 +74,7 @@ class ChatListener(
                 authorName = username,
                 content = message,
                 createdAt = System.currentTimeMillis(),
+                authorSkinHash = player.chatAuthorSkinHash(),
             ),
         )
         Tasks.scheduler.runAsync {
