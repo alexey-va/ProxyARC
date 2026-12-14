@@ -34,6 +34,19 @@ class RoutePrefilterTest : FreeSpec({
         result?.reason shouldBe "prefilter:undirected_non_bug"
     }
 
+    "only loads ticket data for a possible resolution" {
+        val ordinary = context("кто продаст ключ")
+        val closing = context("закрой тикет")
+        var ticketReads = 0
+        val hasOpenTicket = { ticketReads++; true }
+
+        RoutePrefilter.classify(ordinary.message, ordinary.meta, config, { null }, hasOpenTicket)?.intent shouldBe RouteIntent.SKIP
+        ticketReads shouldBe 0
+        RoutePrefilter.classify(closing.message, closing.meta, config, { null }, hasOpenTicket)?.reason shouldBe
+            "prefilter:open_ticket_resolution"
+        ticketReads shouldBe 1
+    }
+
     "clear bug routes without LLM or global prefix" {
         val result = RoutePrefilter.classify(context("rtp не работает"), config)
         result?.intent shouldBe RouteIntent.BUG

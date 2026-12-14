@@ -17,6 +17,13 @@ class DiscordPlayerListUpdateTest : FreeSpec({
         }
     }
 
+    "keeps the sixty-second roster refresh when presence is disabled or slower" {
+        DiscordBot.needsPlayerListFallback(null, 60) shouldBe true
+        DiscordBot.needsPlayerListFallback(61, 60) shouldBe true
+        DiscordBot.needsPlayerListFallback(60, 60) shouldBe false
+        DiscordBot.needsPlayerListFallback(30, 60) shouldBe false
+    }
+
     "shouldUpdatePlayerList" - {
         val heartbeatMs = 10 * 60 * 1000L
 

@@ -1,6 +1,7 @@
 package ru.arc.ai.routing
 
 import io.kotest.core.spec.style.FreeSpec
+import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import ru.arc.ai.routing.context.RouterContextBuilder
 import ru.arc.ai.routing.history.RouteHistoryStore
@@ -13,6 +14,19 @@ import ru.arc.config.Config
 import java.nio.file.Files
 
 class RouterContextBuilderTest : FreeSpec({
+    "route history retains the latest records for each case-insensitive author" {
+        val history = RouteHistoryStore(3)
+        history.append("Alex", RouteIntent.SKIP, "old", 0.9, 1L)
+        history.append("alex", RouteIntent.CHAT, "question", 0.9, 2L)
+        history.append("Alex", RouteIntent.BUG, "report", 0.9, 3L)
+        history.append("alex", RouteIntent.SKIP, "follow-up", 0.9, 4L)
+        history.append("Steve", RouteIntent.SKIP, "separate", 0.9, 5L)
+
+        history.snapshot("ALEX").map { it.messageSnippet } shouldBe listOf("question", "report", "follow-up")
+        history.snapshot("alex", 2).map { it.messageSnippet } shouldBe listOf("report", "follow-up")
+        history.snapshot("steve").map { it.messageSnippet } shouldBe listOf("separate")
+    }
+
     "RouterContextBuilder" - {
         "includes chat and route history" {
             val tmp = Files.createTempDirectory("router-ctx")

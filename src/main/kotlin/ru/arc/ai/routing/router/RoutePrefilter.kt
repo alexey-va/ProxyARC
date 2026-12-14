@@ -1,6 +1,9 @@
 package ru.arc.ai.routing.router
 
 import ru.arc.ai.routing.context.RouterContext
+import ru.arc.ai.routing.ingress.InboundMessage
+import ru.arc.ai.routing.ingress.InboundMeta
+import ru.arc.ai.routing.survey.BugSurveySession
 import ru.arc.ai.routing.survey.SurveyResponseHeuristic
 
 /**
@@ -13,11 +16,18 @@ object RoutePrefilter {
     fun classify(
         context: RouterContext,
         config: RouterConfig,
+    ): RouteDecision? =
+        classify(context.message, context.meta, config, { context.activeBugSurvey }, { context.openTicket != null })
+
+    internal fun classify(
+        message: InboundMessage,
+        meta: InboundMeta,
+        config: RouterConfig,
+        activeSurvey: () -> BugSurveySession?,
+        hasOpenTicket: () -> Boolean,
     ): RouteDecision? {
         if (!config.prefilterEnabled) return null
 
-        val message = context.message
-        val meta = context.meta
         val text = message.displayText
         val chatAllowed = message.allowsChatRouting(meta)
 
@@ -28,7 +38,7 @@ object RoutePrefilter {
             return decision(RouteIntent.SKIP, "prefilter:directed_ack")
         }
 
-        val survey = context.activeBugSurvey
+        val survey = activeSurvey()
         if (survey != null) {
             if (!survey.isPrimary(message.player)) {
                 return if (
@@ -85,11 +95,8 @@ object RoutePrefilter {
         }
 
         if (
-            context.openTicket != null &&
-            (
-                RouterBugHeuristic.looksLikeResolved(text) ||
-                    RouterBugHeuristic.looksLikeCloseTicket(text)
-            )
+            (RouterBugHeuristic.looksLikeResolved(text) || RouterBugHeuristic.looksLikeCloseTicket(text)) &&
+            hasOpenTicket()
         ) {
             return decision(RouteIntent.BUG, "prefilter:open_ticket_resolution")
         }

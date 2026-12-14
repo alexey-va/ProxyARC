@@ -1,14 +1,15 @@
 package ru.arc.ai.routing.pipeline
 
 import org.slf4j.LoggerFactory
-import ru.arc.ai.routing.dispatch.RouteDecisionPolicy
 import ru.arc.ai.routing.context.RouterContextBuilder
+import ru.arc.ai.routing.dispatch.RouteDecisionPolicy
 import ru.arc.ai.routing.router.AssistantRouter
 import ru.arc.ai.routing.router.RouteDecision
 import ru.arc.ai.routing.router.RouteIntent
 import ru.arc.ai.routing.router.RouteLog
 import ru.arc.ai.routing.router.RoutePrefilter
 import ru.arc.ai.routing.router.RouterConfig
+import ru.arc.ai.tickets.IssueTicketStore
 import java.util.concurrent.CompletableFuture
 
 class RouteStage(
@@ -20,14 +21,12 @@ class RouteStage(
 
     /** Deterministic, no-LLM route preview for safe ops checks. */
     fun preview(context: PipelineContext): RouteDecision? {
-        val routerContext = contextBuilder.build(context.message, context.meta)
-        val decision = RoutePrefilter.classify(routerContext, config) ?: return null
+        val decision = prefilter(context) ?: return null
         return RouteDecisionPolicy.apply(context.message, context.meta, decision, config)
     }
 
     fun processAsync(context: PipelineContext): CompletableFuture<PipelineContext> {
-        val routerContext = contextBuilder.build(context.message, context.meta)
-        val prefiltered = RoutePrefilter.classify(routerContext, config)
+        val prefiltered = prefilter(context)
         val classified =
             if (prefiltered != null) {
                 if (config.logRouteInfo) {
@@ -40,7 +39,7 @@ class RouteStage(
                 }
                 CompletableFuture.completedFuture(prefiltered)
             } else {
-                router.classify(routerContext)
+                router.classify(contextBuilder.build(context.message, context.meta))
             }
         return classified.thenApply { decision ->
             val final = RouteDecisionPolicy.apply(context.message, context.meta, decision, config)
@@ -62,4 +61,13 @@ class RouteStage(
             )
         }
     }
+
+    private fun prefilter(context: PipelineContext): RouteDecision? =
+        RoutePrefilter.classify(
+            message = context.message,
+            meta = context.meta,
+            config = config,
+            activeSurvey = { contextBuilder.activeSurvey(context.message, context.meta) },
+            hasOpenTicket = { IssueTicketStore.findOpenByReporter(context.message.player) != null },
+        )
 }

@@ -15,6 +15,9 @@ internal class DiscordPresenceService(
 ) : AutoCloseable {
     @Volatile private var task: ScheduledFuture<*>? = null
 
+    val activeRefreshIntervalSeconds: Long?
+        get() = config.refreshSeconds.takeIf { task?.isDone == false }
+
     fun start() {
         if (task != null) return
         refresh()

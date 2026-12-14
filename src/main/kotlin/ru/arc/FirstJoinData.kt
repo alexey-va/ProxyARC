@@ -36,14 +36,9 @@ class FirstJoinData(
             { snapshot -> require(snapshot.size <= MAX_PLAYERS) { "First-join data contains too many players" } },
         )
     private val writer =
-        CoalescingAsyncWriter<Map<String, Long>> { snapshot ->
-            CompletableFuture.supplyAsync(
-                {
-                    store.write(snapshot)
-                    Unit
-                },
-                ioExecutor,
-            )
+        CoalescingAsyncWriter<Unit> {
+            // Capture only when a write starts so superseded requests do not copy the history.
+            CompletableFuture.supplyAsync({ store.write(snapshot()) }, ioExecutor)
         }
 
     @Volatile
@@ -62,7 +57,7 @@ class FirstJoinData(
         if (previous != null) {
             return FirstJoinClaim(false, previous, CompletableFuture.completedFuture(Unit))
         }
-        return FirstJoinClaim(true, joinedAt, writer.submit(snapshot()))
+        return FirstJoinClaim(true, joinedAt, writer.submit(Unit))
     }
 
     @Synchronized
@@ -71,7 +66,7 @@ class FirstJoinData(
     }
 
     fun closeAsync(): CompletableFuture<Unit> =
-        writer.submit(snapshot())
+        writer.submit(Unit)
             .thenCompose { writer.closeAsync() }
             .whenComplete { _, _ -> ioExecutor.shutdown() }
 

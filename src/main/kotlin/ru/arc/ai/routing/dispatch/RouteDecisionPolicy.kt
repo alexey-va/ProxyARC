@@ -89,13 +89,11 @@ object RouteDecisionPolicy {
         decision: RouteDecision,
     ): RouteDecision {
         if (decision.intent == RouteIntent.BUG) return decision
-        val open =
-            ru.arc.ai.tickets.IssueTicketStore.findOpenByReporter(message.player)
-                ?: return decision
         val text = message.displayText
         if (!RouterBugHeuristic.looksLikeResolved(text) && !RouterBugHeuristic.looksLikeCloseTicket(text)) {
             return decision
         }
+        if (ru.arc.ai.tickets.IssueTicketStore.findOpenByReporter(message.player) == null) return decision
         return decision.copy(
             intent = RouteIntent.BUG,
             reason = "open_ticket_resolved_or_close; ${decision.reason}",

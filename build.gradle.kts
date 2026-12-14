@@ -5,10 +5,10 @@ plugins {
 }
 
 group = "ru.arc"
-version = "1.0.25"
+version = "1.0.26"
 description = "ProxyARC Velocity plugin"
 
-val arcCoreVersion = "2.7.84"
+val arcCoreVersion = "2.7.93"
 
 val integrationTestSourceSet = sourceSets.create("integrationTest") {
     kotlin.srcDir("src/integrationTest/kotlin")

@@ -305,6 +305,12 @@ class DiscordBot : AutoCloseable, DiscordOpsGateway {
 
     fun refreshPlayerListFromProxy() = feeds.refreshPlayerListFromProxy()
 
+    internal fun refreshPlayerListFallback(intervalSeconds: Long) {
+        if (needsPlayerListFallback(presence?.activeRefreshIntervalSeconds, intervalSeconds)) {
+            refreshPlayerListFromProxy()
+        }
+    }
+
     fun updatePlayerList(players: Collection<String>) = feeds.updatePlayerList(players)
 
     fun updateAuctionItems(items: List<AuctionItemDto>) = feeds.updateAuctionItems(items)
@@ -557,6 +563,9 @@ class DiscordBot : AutoCloseable, DiscordOpsGateway {
 
         @JvmField
         var instance: DiscordBot? = null
+
+        internal fun needsPlayerListFallback(presenceIntervalSeconds: Long?, fallbackIntervalSeconds: Long): Boolean =
+            presenceIntervalSeconds == null || presenceIntervalSeconds > fallbackIntervalSeconds
 
         internal fun playerListSignature(players: Collection<String>): String =
             DiscordFeedService.playerListSignature(players)

@@ -27,13 +27,15 @@ class RouterContextBuilder(
                     emptyList()
                 },
             recentRoutes = routeHistory.snapshot(message.player, config.maxRouteHistory),
-            activeBugSurvey =
-                BugSurveySessionStore.resolveSession(
-                    player = message.player,
-                    message = message.displayText,
-                    meta = meta,
-                    globalInquiryWindowMs = 300_000L,
-                ),
+            activeBugSurvey = activeSurvey(message, meta),
         )
     }
+
+    internal fun activeSurvey(message: InboundMessage, meta: InboundMeta) =
+        BugSurveySessionStore.resolveSession(
+            player = message.player,
+            message = message.displayText,
+            meta = meta,
+            globalInquiryWindowMs = 300_000L,
+        )
 }

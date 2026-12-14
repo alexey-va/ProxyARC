@@ -3,6 +3,7 @@ package ru.arc
 import io.kotest.core.spec.style.FreeSpec
 import io.kotest.matchers.shouldBe
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -53,6 +54,33 @@ class FirstJoinDataTest : FreeSpec({
         data.joinedAt("steve") shouldBe 84L
         data.joinedAt("STEVE") shouldBe data.joinedAt("Steve")
         data.closeAsync().get(5, TimeUnit.SECONDS)
+    }
+
+    "coalesced writes persist every outstanding claim before acknowledging it" {
+        val path = Files.createTempDirectory("proxyarc-first-join-burst-").resolve("first_time_join.json")
+        val executor = Executors.newSingleThreadExecutor()
+        val gate = CountDownLatch(1)
+        val data = FirstJoinData(path, executor)
+        executor.submit { gate.await() }
+        try {
+            val claims = listOf("Alex", "Steve", "Robin").mapIndexed { index, name ->
+                data.claimFirstJoin(name, joinedAt = 42L + index)
+            }
+            claims.all { it.firstTime && !it.persisted.isDone } shouldBe true
+            gate.countDown()
+            claims.forEach { it.persisted.get(5, TimeUnit.SECONDS) }
+
+            val reloaded = FirstJoinData(path)
+            reloaded.load()
+            reloaded.joinedAt("alex") shouldBe 42L
+            reloaded.joinedAt("Steve") shouldBe 43L
+            reloaded.joinedAt("Robin") shouldBe 44L
+            reloaded.closeAsync().get(5, TimeUnit.SECONDS)
+            data.closeAsync().get(5, TimeUnit.SECONDS)
+        } finally {
+            gate.countDown()
+            executor.shutdownNow()
+        }
     }
 
     "concurrent claims elect exactly one first join" {

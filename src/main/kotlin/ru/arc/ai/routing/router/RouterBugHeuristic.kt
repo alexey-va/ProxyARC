@@ -24,6 +24,33 @@ object RouterBugHeuristic {
             "го в войс",
         )
 
+    private val resolutionPhrases =
+        listOf(
+            "всё ок",
+            "все ок",
+            "починил",
+            "починилось",
+            "мой косяк",
+            "не баг",
+            "ложная тревога",
+            "работает теперь",
+            "заработало",
+            "проблему решил",
+            "проблема решилась",
+            "исправилось",
+            "adventure",
+            "адвенч",
+        )
+
+    private val closeTicketPhrases =
+        listOf(
+            "закрой тикет",
+            "закрой rb",
+            "закрывай тикет",
+            "закрыть тикет",
+            "close ticket",
+        )
+
     private val reportedBug =
         Regex(
             """(?iuU)(?:""" +
@@ -240,33 +267,12 @@ object RouterBugHeuristic {
     fun looksLikeResolved(text: String): Boolean {
         val lower = text.trim().lowercase()
         if (lower.contains("не работает") || lower.contains("не пашет")) return false
-        return listOf(
-            "всё ок",
-            "все ок",
-            "починил",
-            "починилось",
-            "мой косяк",
-            "не баг",
-            "ложная тревога",
-            "работает теперь",
-            "заработало",
-            "проблему решил",
-            "проблема решилась",
-            "исправилось",
-            "adventure",
-            "адвенч",
-        ).any { lower.contains(it) }
+        return resolutionPhrases.any { lower.contains(it) }
     }
 
     fun looksLikeCloseTicket(text: String): Boolean {
         val lower = text.trim().lowercase()
-        return listOf(
-            "закрой тикет",
-            "закрой rb",
-            "закрывай тикет",
-            "закрыть тикет",
-            "close ticket",
-        ).any { lower.contains(it) }
+        return closeTicketPhrases.any { lower.contains(it) }
     }
 
     /** Smalltalk to Скорен during survey — not a bug follow-up. */

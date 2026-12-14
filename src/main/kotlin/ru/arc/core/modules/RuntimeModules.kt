@@ -103,11 +103,10 @@ object ProxyTasksModule : PluginModule {
     private val counter = AtomicInteger(0)
 
     override fun init() {
-        val plugin = Velocity.requirePlugin()
         val server = Velocity.requireProxyServer()
         playerListTask =
-            repeating(0, 1200) {
-                Velocity.discordBot?.updatePlayerList(plugin.onlinePlayerNames())
+            repeating(0, DISCORD_STATUS_FALLBACK_SECONDS * 20) {
+                Velocity.discordBot?.refreshPlayerListFallback(DISCORD_STATUS_FALLBACK_SECONDS)
             }
 
         redisPlayerListTask =
@@ -147,5 +146,6 @@ object ProxyTasksModule : PluginModule {
         init()
     }
 
+    private const val DISCORD_STATUS_FALLBACK_SECONDS = 60L
     private const val PLAYER_ACTIVITY_HEARTBEAT_TICKS = 6_000L
 }

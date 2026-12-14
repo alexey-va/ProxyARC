@@ -76,10 +76,11 @@ class JoinAnnouncementService(
         val session = ActiveSession(player, permissions, generation)
         latestGeneration[player.playerId] = generation
         sessions[player.playerId] = session
-        val firstJoin = firstJoinData.claimFirstJoin(player.playerName)
+        val playerName = player.playerName
+        val firstJoin = firstJoinData.claimFirstJoin(playerName)
         firstJoin.persisted.whenComplete { _, error ->
             if (error != null) {
-                log.error("Could not persist first-join claim for {}", player.playerName, error)
+                log.error("Could not persist first-join claim for {}", playerName, error)
             }
         }
         val kind =

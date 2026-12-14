@@ -38,19 +38,20 @@ object BugSurveySessionStore {
         meta: InboundMeta,
         windowMs: Long,
     ): BugSurveySession? {
-        if (windowMs <= 0) return null
+        if (windowMs <= 0 || sessions.isEmpty()) return null
         val now = System.currentTimeMillis()
-        val candidates =
-            sessions.values.filter { session ->
-                session.awaitingGlobalResponses &&
-                    now - session.lastGlobalAskedAtMs <= windowMs &&
-                    !session.isPrimary(respondent)
-            }
-        if (candidates.isEmpty()) return null
+        val latest =
+            sessions.values.asSequence()
+                .filter { session ->
+                    session.awaitingGlobalResponses &&
+                        now - session.lastGlobalAskedAtMs <= windowMs &&
+                        !session.isPrimary(respondent)
+                }
+                .maxByOrNull { it.lastGlobalAskedAtMs } ?: return null
         val linkedToBot = meta.replyToBot || meta.continuationWithBot
         val shortConfirm = SurveyResponseHeuristic.isShortConfirmation(message)
         if (!linkedToBot && !shortConfirm) return null
-        return candidates.maxByOrNull { it.lastGlobalAskedAtMs }
+        return latest
     }
 
     fun openOrTouch(player: String): BugSurveySession {
@@ -154,10 +155,10 @@ object BugSurveySessionStore {
     }
 
     fun closeIdle(timeoutMs: Long): Int {
-        if (timeoutMs <= 0) return 0
+        if (timeoutMs <= 0 || sessions.isEmpty()) return 0
         val now = System.currentTimeMillis()
         var closed = 0
-        sessions.values.toList().forEach { session ->
+        for (session in sessions.values) {
             val idle = now - session.lastActivityAtMs > timeoutMs
             if (idle && closeSession(session, "idle_timeout")) {
                 closed++

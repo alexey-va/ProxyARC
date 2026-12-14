@@ -139,6 +139,7 @@ internal class DiscordFeedService(
     }
 
     fun refreshPlayerListFromProxy() {
+        if (playerListChannel() == null) return
         val proxy = Velocity.proxyServer ?: return
         updateNetworkStatus(DiscordNetworkSnapshot.capture(proxy))
     }
