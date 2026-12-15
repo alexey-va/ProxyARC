@@ -587,7 +587,7 @@ open class TelegramBot(
         }
 
     internal fun markProbeSucceeded() {
-        readyOnce.set(true)
+        if (readyOnce.compareAndSet(false, true)) log.info("Telegram Bot API probe succeeded")
         connected.set(true)
         transportRecovered()
     }

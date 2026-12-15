@@ -12,7 +12,10 @@ import ru.arc.core.ScheduledTask
 import ru.arc.core.TaskScheduler
 import ru.arc.core.Tasks
 import ru.arc.velocity.Velocity
+import java.io.EOFException
 import java.io.IOException
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
@@ -296,7 +299,14 @@ internal fun isTelegramTransportFailure(error: Throwable): Boolean {
     if (apiErrorCode > 0) {
         return apiErrorCode == 429 || apiErrorCode >= 500
     }
-    if (causes.any { it is TelegramApiValidationException || it is SSLException }) return false
+    if (causes.any { it is TelegramApiValidationException }) return false
+    // A disconnected socket can surface as a TLS failure even during a healthy bot's periodic probe.
+    causes.filterIsInstance<SSLException>().firstOrNull()?.let { tls ->
+        return when (tls.cause) {
+            is EOFException, is SocketException, is SocketTimeoutException -> true
+            else -> false
+        }
+    }
     return causes.any { it is IOException }
 }
 

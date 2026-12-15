@@ -39,11 +39,17 @@ import ru.arc.staff.StaffCommandService
 import ru.arc.staff.StaffCommands
 import ru.arc.staff.StaffRequest
 import ru.arc.velocity.Velocity
+import java.io.EOFException
 import java.io.IOException
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.nio.file.Files
+import java.security.cert.CertificateException
 import java.util.concurrent.CompletableFuture
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLHandshakeException
 
 class TelegramBotTest : FreeSpec({
     "updates without a message are ignored" {
@@ -282,6 +288,51 @@ class TelegramBotTest : FreeSpec({
         scheduler.executeAll()
         verify(exactly = 1) { session.stop() }
         registerCalls.get() shouldBe 3
+    }
+
+    "a TLS disconnect during a health check recovers without replacing the polling session" {
+        val scheduler = TestTaskScheduler()
+        val session = mockk<BotSession>(relaxed = true) { every { isRunning } returns true }
+        val disconnect = SSLHandshakeException("Remote host terminated the handshake").initCause(EOFException())
+        val sent = mutableListOf<SendMessage>()
+        var probes = 0
+        val bot = TelegramBot(
+            config = TestTelegramConfig(chatDestination = TelegramDestination("-100100", 2)),
+            scheduler = scheduler,
+            requestExecutor = { sent += it },
+            apiExecutor = { method ->
+                when (method) {
+                    is GetMe -> {
+                        if (++probes == 2) CompletableFuture.failedFuture<Any>(disconnect)
+                        else CompletableFuture.completedFuture(User(123L, "bot", true))
+                    }
+                    is SetMyCommands -> CompletableFuture.completedFuture(true)
+                    else -> error("Unexpected API method")
+                }
+            },
+        )
+        val runtime = TelegramRuntime(register = { session }, scheduler = { scheduler })
+        runtime.start(bot)
+        scheduler.executeImmediate()
+        bot.isReady() shouldBe true
+
+        scheduler.advanceMs(60_000)
+        bot.isReady() shouldBe false
+        scheduler.advanceMs(2_000)
+        bot.isReady() shouldBe true
+        bot.sendChatMessage("hello")
+        scheduler.executeAll()
+        sent.single().messageThreadId shouldBe 2
+        sent.single().text shouldBe "hello"
+        verify(exactly = 0) { session.stop() }
+        runtime.close()
+    }
+
+    "only TLS failures caused by a network disconnect are retried" {
+        isTelegramTransportFailure(SSLException("Reset").initCause(SocketException())) shouldBe true
+        isTelegramTransportFailure(SSLHandshakeException("Timeout").initCause(SocketTimeoutException())) shouldBe true
+        isTelegramTransportFailure(SSLHandshakeException("Invalid handshake")) shouldBe false
+        isTelegramTransportFailure(SSLHandshakeException("Untrusted").initCause(CertificateException())) shouldBe false
     }
 
     "wrapped API status codes keep permanent failures distinct from transient ones" {
