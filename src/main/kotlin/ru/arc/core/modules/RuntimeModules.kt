@@ -11,6 +11,8 @@ import ru.arc.join.JoinAnnouncementService
 import ru.arc.join.RedisJoinMessageSource
 import ru.arc.join.VelocityJoinAnnouncementSink
 import ru.arc.join.VelocityProxyLifecycle
+import ru.arc.pillory.PilloryStatusClient
+import ru.arc.pillory.PilloryTransferGuard
 import ru.arc.playerseat.SEAT_NAME_TAG_CHANNEL
 import ru.arc.playerseat.SeatNameTagListener
 import ru.arc.velocity.Velocity
@@ -28,6 +30,7 @@ object ListenersModule : PluginModule {
     override val priority = 90
 
     private var eventsChatIsolation: ArcEventsChatIsolation? = null
+    private var pillory: PilloryStatusClient? = null
     private var seatNameTags: AutoCloseable? = null
     private val registeredListeners = mutableListOf<Any>()
 
@@ -43,6 +46,11 @@ object ListenersModule : PluginModule {
         register(chatIsolation)
         eventsChatIsolation = chatIsolation
         Velocity.eventsChatIsolation = chatIsolation
+        Velocity.redisManager?.let { redis ->
+            val client = PilloryStatusClient(redis)
+            pillory = client
+            register(PilloryTransferGuard(server, client::active))
+        }
         val announcementService =
             JoinAnnouncementService(
                 firstJoinData = checkNotNull(Velocity.firstJoinData) { "First-join data is not initialized" },
@@ -79,6 +87,8 @@ object ListenersModule : PluginModule {
         eventsChatIsolation?.clear()
         registeredListeners.forEach { server?.eventManager?.unregisterListener(Velocity.plugin, it) }
         registeredListeners.clear()
+        pillory?.close()
+        pillory = null
         seatNameTags?.let { seats ->
             server?.channelRegistrar?.unregister(SEAT_NAME_TAG_CHANNEL)
             seats.close()
