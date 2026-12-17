@@ -74,7 +74,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 @Plugin(
     id = "proxyarc",
     name = "ProxyARC",
-    version = "1.0.29",
+    version = "1.0.30",
     dependencies = [
         Dependency(id = "tab", optional = true),
         Dependency(id = "skinsrestorer", optional = true),
@@ -110,6 +110,8 @@ class Velocity @Inject constructor(
                 consoleLog = { line -> pluginLogger.info(stripMiniMessage(line)) },
                 logError = { msg, t -> pluginLogger.error(msg, t) },
             )
+            IngressRole.load(pluginDataFolder)
+            pluginLogger.info("ProxyARC ingress role: {}", IngressRole.role)
             registerModules()
             ModuleRegistry.initAll()
             redisManager?.init()
@@ -132,7 +134,7 @@ class Velocity @Inject constructor(
     }
 
     private fun registerModules() {
-        ModuleRegistry.registerAll(
+        val modules = listOf(
             // Core infrastructure (10-29)
             LoggingModule,
             ConfigModule,
@@ -164,6 +166,7 @@ class Velocity @Inject constructor(
             ListenersModule,
             ProxyTasksModule,
         )
+        ModuleRegistry.registerAll(*modules.filter { IngressRole.includes(it) }.toTypedArray())
     }
 
     private fun registerCommands() {

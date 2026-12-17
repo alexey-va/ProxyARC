@@ -1,0 +1,3 @@
+# Restart only. One primary owns external consumers and the network roster.
+# A concurrent secondary runs its own gameplay proxy with the same backend network.
+role: standalone

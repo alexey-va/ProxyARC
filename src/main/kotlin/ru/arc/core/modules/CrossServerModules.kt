@@ -17,6 +17,7 @@ import ru.arc.join.JoinMessageCatalogPublication
 import ru.arc.redis.RedisOperations
 import ru.arc.repository.CachedRepository
 import ru.arc.repository.redisRepo
+import ru.arc.velocity.IngressRole
 import ru.arc.velocity.Velocity
 import ru.arc.xserver.JoinMessages
 import ru.arc.xserver.PlayerListAnnouncer
@@ -32,15 +33,20 @@ object PlayerListModule : PluginModule {
 
     override fun init() {
         val redis = Velocity.redisManager ?: return
-        Velocity.playerListAnnouncer =
-            PlayerListAnnouncer(
-                redis,
-                "arc.proxy_player_list",
-            )
+        start(redis, IngressRole.secondary)
     }
 
+    @Synchronized
+    internal fun start(redis: RedisOperations, secondary: Boolean) {
+        if (Velocity.playerListAnnouncer != null) return
+        Velocity.playerListAnnouncer = PlayerListAnnouncer(redis, secondary = secondary)
+    }
+
+    @Synchronized
     override fun shutdown() {
+        val announcer = Velocity.playerListAnnouncer
         Velocity.playerListAnnouncer = null
+        announcer?.close()
     }
 
     override fun reload() {}
@@ -101,7 +107,7 @@ object JoinMessageCatalogModule : PluginModule {
             scope = newScope
             dataRoot = root
             publication = newPublication
-            runBlocking {
+            if (!IngressRole.secondary) runBlocking {
                 newPublication.publish(JoinMessageCatalogConfig.load(root).snapshot())
             }
         } catch (e: Exception) {
@@ -150,6 +156,7 @@ object JoinMessageCatalogModule : PluginModule {
 
     @Synchronized
     override fun reload() {
+        if (IngressRole.secondary) return
         val root = dataRoot ?: return
         val currentPublication = publication ?: return
         runBlocking {

@@ -13,6 +13,7 @@ import ru.arc.auction.AuctionMessager
 import ru.arc.redis.RedisOperations
 import ru.arc.redis.resourcepack.ResourcePackPublication
 import ru.arc.social.SocialIdentityStatusBridge
+import ru.arc.velocity.IngressRole
 import ru.arc.velocity.Velocity
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -20,6 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class NetworkRegistry(
     private val redis: RedisOperations,
+    private val secondary: Boolean = IngressRole.secondary,
 ) : AutoCloseable {
     private var auctionMessager: AuctionMessager? = null
     private var toolRpcClient: ToolRpcClient? = null
@@ -50,7 +52,9 @@ class NetworkRegistry(
                         )
                     },
                     acknowledge = { originServer, request ->
-                        redis.saveMapEntries(
+                        // Both proxies refresh their own pack. Only the owner acknowledges publication.
+                        if (secondary) java.util.concurrent.CompletableFuture.completedFuture(Unit)
+                        else redis.saveMapEntries(
                             ResourcePackPublication.ACK_KEY,
                             originServer,
                             ResourcePackPublication.encodeAcknowledgement(request),
@@ -63,6 +67,8 @@ class NetworkRegistry(
             resourcePackHashRefreshListener = resourcePackListener
             redis.registerChannelUnique(ResourcePackPublication.CHANNEL, resourcePackListener)
 
+            // Social status and NPC requests have one response per network, including after reload.
+            if (secondary) return
             SocialIdentityStatusBridge(redis).also { bridge ->
                 socialIdentityStatusBridge = bridge
                 bridge.start()

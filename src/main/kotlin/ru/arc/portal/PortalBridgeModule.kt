@@ -41,7 +41,9 @@ object PortalBridgeModule : PluginModule {
             tasks = scope
             scope.runTimerAsync(0, config.presenceIntervalTicks) {
                 val players =
-                    Velocity.requireProxyServer().allPlayers.map { player ->
+                    Velocity.playerListAnnouncer?.snapshot()?.map { player ->
+                        PortalPresencePlayer(player.uuid, player.username, player.server.ifBlank { null })
+                    } ?: Velocity.requireProxyServer().allPlayers.map { player ->
                         PortalPresencePlayer(
                             minecraftUuid = player.uniqueId,
                             minecraftName = player.username,

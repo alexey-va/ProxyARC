@@ -17,6 +17,7 @@ import ru.arc.observability.RuntimeHealthContribution
 import ru.arc.observability.RuntimeHealthProvider
 import ru.arc.observability.RuntimeHealthRegistry
 import ru.arc.observability.StructuredRuntimeHealthLine
+import ru.arc.velocity.IngressRole
 import ru.arc.velocity.Velocity
 import ru.arc.telegram.TelegramIdentityStore
 import java.net.InetSocketAddress
@@ -2007,8 +2008,9 @@ internal object ProxyRuntimeHealth : RuntimeHealthProvider {
 
     private fun runtimeContribution(): RuntimeHealthContribution {
         val modules = moduleRuntimeHealth(ModuleRegistry.getRuntimeStatuses())
-        val dependencies = ProxyRedisHealthBinding.dependencies(Velocity.redisManager) +
-            (Velocity.discordBot?.healthDependencies() ?: mapOf("discord_initialized" to false))
+        val discord = if (IngressRole.secondary) emptyMap() else
+            Velocity.discordBot?.healthDependencies() ?: mapOf("discord_initialized" to false)
+        val dependencies = ProxyRedisHealthBinding.dependencies(Velocity.redisManager) + discord
         return withDependencyHealth(modules, dependencies).copy(
             schemas =
                 modules.schemas +

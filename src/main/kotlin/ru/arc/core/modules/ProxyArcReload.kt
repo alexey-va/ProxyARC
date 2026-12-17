@@ -11,6 +11,7 @@ import ru.ruscrafting.votes.velocity.ProxyVotesModule
 import ru.arc.channelsync.ChannelSyncModule
 import ru.arc.telegram.TelegramModule
 import ru.arc.portal.PortalBridgeModule
+import ru.arc.velocity.IngressRole
 import ru.arc.velocity.Velocity
 
 /**
@@ -34,7 +35,10 @@ object ProxyArcReload {
             PortalBridgeModule,
         )
 
-    internal fun moduleNames(): List<String> = modules.map(PluginModule::name)
+    private fun activeModules(secondary: Boolean) = modules.filter { IngressRole.includes(it, secondary) }
+
+    internal fun moduleNames(secondary: Boolean = IngressRole.secondary): List<String> =
+        activeModules(secondary).map(PluginModule::name)
 
     fun reloadSupported(): ProxyArcReloadResult {
         ConfigManager.reloadAll()
@@ -46,7 +50,7 @@ object ProxyArcReload {
 
         val reloaded = mutableListOf<String>()
         val failed = mutableListOf<String>()
-        modules.forEach { module ->
+        activeModules(IngressRole.secondary).forEach { module ->
             if (ModuleRegistry.reload(module)) {
                 reloaded += module.name
             } else {

@@ -34,6 +34,21 @@ class NetworkRegistryLifecycleTest : FreeSpec({
         redis.listenerCount(SocialIdentityStatusWire.CHANNEL) shouldBe 0
     }
 
+    "secondary keeps per-proxy listeners and never answers singleton RPC even after reload" {
+        val redis = InMemoryRedis()
+        val registry = NetworkRegistry(redis, secondary = true)
+        repeat(2) {
+            registry.init()
+            redis.listenerCount("arc.auction_items") shouldBe 1
+            redis.listenerCount(ru.arc.redis.resourcepack.ResourcePackPublication.CHANNEL) shouldBe 1
+            redis.listenerCount(SocialIdentityStatusWire.CHANNEL) shouldBe 0
+            Velocity.llmClient shouldBe null
+        }
+        registry.close()
+        redis.listenerCount("arc.auction_items") shouldBe 0
+        redis.listenerCount(ru.arc.redis.resourcepack.ResourcePackPublication.CHANNEL) shouldBe 0
+    }
+
     "partial registration failure should roll back installed listener" {
         Velocity.dataFolder = null
         val redis = FailingRegistrationRedis(failAt = 2)

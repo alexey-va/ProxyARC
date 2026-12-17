@@ -15,6 +15,8 @@ import ru.arc.pillory.PilloryStatusClient
 import ru.arc.pillory.PilloryTransferGuard
 import ru.arc.playerseat.SEAT_NAME_TAG_CHANNEL
 import ru.arc.playerseat.SeatNameTagListener
+import ru.arc.velocity.IngressRole
+import ru.arc.velocity.IngressSessions
 import ru.arc.velocity.Velocity
 import ru.arc.velocity.listeners.ChatListener
 import ru.arc.velocity.listeners.CommandVisibilityListener
@@ -30,6 +32,7 @@ object ListenersModule : PluginModule {
     override val priority = 90
 
     private var eventsChatIsolation: ArcEventsChatIsolation? = null
+    private var ingressSessions: IngressSessions? = null
     private var pillory: PilloryStatusClient? = null
     private var seatNameTags: AutoCloseable? = null
     private val registeredListeners = mutableListOf<Any>()
@@ -37,12 +40,17 @@ object ListenersModule : PluginModule {
     override fun init() {
         val plugin = Velocity.requirePlugin()
         val server = Velocity.requireProxyServer()
-        val chatIsolation = ArcEventsChatIsolation(settings = ArcEventsChatConfig::load)
-        server.channelRegistrar.register(ArcEventsChatIsolation.CHANNEL)
         fun register(listener: Any) {
             server.eventManager.register(plugin, listener)
             registeredListeners += listener
         }
+        if (IngressRole.parallel) {
+            val sessions = IngressSessions(Velocity.redisManager, Tasks.scheduler)
+            ingressSessions = sessions
+            register(sessions)
+        }
+        val chatIsolation = ArcEventsChatIsolation(settings = ArcEventsChatConfig::load)
+        server.channelRegistrar.register(ArcEventsChatIsolation.CHANNEL)
         register(chatIsolation)
         eventsChatIsolation = chatIsolation
         Velocity.eventsChatIsolation = chatIsolation
@@ -87,6 +95,8 @@ object ListenersModule : PluginModule {
         eventsChatIsolation?.clear()
         registeredListeners.forEach { server?.eventManager?.unregisterListener(Velocity.plugin, it) }
         registeredListeners.clear()
+        ingressSessions?.close()
+        ingressSessions = null
         pillory?.close()
         pillory = null
         seatNameTags?.let { seats ->
