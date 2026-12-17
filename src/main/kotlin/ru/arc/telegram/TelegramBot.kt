@@ -1,11 +1,13 @@
 package ru.arc.telegram
 
+import net.dv8tion.jda.api.utils.FileUpload
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.minimessage.MiniMessage
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder
 import org.slf4j.LoggerFactory
 import org.telegram.telegrambots.bots.DefaultBotOptions
 import org.telegram.telegrambots.bots.TelegramLongPollingBot
+import org.telegram.telegrambots.meta.api.methods.GetFile
 import org.telegram.telegrambots.meta.api.methods.GetMe
 import org.telegram.telegrambots.meta.api.methods.BotApiMethod
 import org.telegram.telegrambots.meta.api.methods.commands.SetMyCommands
@@ -77,6 +79,7 @@ import ru.arc.core.Tasks
 import ru.arc.core.modules.LoggingModule
 import ru.arc.core.modules.TransportFailureLogFilter
 import ru.arc.discord.DiscordBot
+import ru.arc.discord.DiscordBridgePhoto
 import ru.arc.ops.TelegramAttachmentSpec
 import ru.arc.ops.TelegramAttachmentType
 import ru.arc.ops.TelegramButtonSpec
@@ -147,27 +150,30 @@ open class TelegramBot(
         val commandText = incoming.text?.takeIf(String::isNotBlank)
         if (commandText != null && handleStaffCommand(incoming, commandText)) return
         if (commandText != null && handleIdentityCommand(incoming, commandText)) return
-        val text = commandText ?: incoming.caption?.takeIf(String::isNotBlank) ?: return
+        val text = commandText ?: incoming.caption?.takeIf(String::isNotBlank)
         val threadId = incoming.messageThreadId
         val chatId = incoming.chatId.toString()
+        val portalChannel =
+            when {
+                config.chatDestination.matches(chatId, threadId) -> PortalChatChannel.GAME
+                config.generalDestination.matches(chatId, threadId) -> PortalChatChannel.COMMUNITY
+                else -> null
+            }
+        val photo = if (portalChannel != null && incoming.hasProtectedContent != true) incoming.bridgePhoto() else null
+        if (text == null && photo == null) return
 
         log.info(
-            "Telegram message chat={} thread={} message={} chars={}",
+            "Telegram message chat={} thread={} message={} chars={} photo={}",
             chatId,
             threadId,
             incoming.messageId,
-            text.length,
+            text.orEmpty().length,
+            photo != null,
         )
 
         val sender = telegramSender(incoming)
-        val portalChannel =
-            when {
-                config.chatDestination?.matches(chatId, threadId) == true -> PortalChatChannel.GAME
-                config.generalDestination?.matches(chatId, threadId) == true -> PortalChatChannel.COMMUNITY
-                else -> null
-            }
         val linkedPlayerUuid = author?.let { identityService?.findByTelegramUserId(it.id)?.playerUuid }
-        if (portalChannel == PortalChatChannel.GAME) {
+        if (text != null && portalChannel == PortalChatChannel.GAME) {
             ProxyGlobalChat.service.record(
                 source = ProxyGlobalChatSource.TELEGRAM,
                 author = sender,
@@ -176,7 +182,7 @@ open class TelegramBot(
                 timestampMillis = incoming.date.toLong() * 1_000L,
             )
         }
-        if (portalChannel != null) {
+        if (text != null && portalChannel != null) {
             Velocity.portalBridge?.publishChat(
                 PortalChatMessage(
                     sourceEventId = "telegram:$chatId:${incoming.messageId}",
@@ -195,17 +201,47 @@ open class TelegramBot(
                 threadId = threadId,
                 messageId = incoming.messageId,
                 sender = sender,
-                text = text,
+                text = text.orEmpty(),
                 replyToMessageId = incoming.replyToMessage?.messageId,
                 entities = telegramEntities(incoming, caption = commandText == null),
             )
-        if (Velocity.channelSync?.relayTelegram(syncMessage) == true) {
+        if (Velocity.channelSync?.relayTelegram(syncMessage) == true || portalChannel == null) return
+        val gameDelivery = if (portalChannel == PortalChatChannel.GAME && text != null) {
+            minecraftRenderer.render(linkedPlayerUuid, sender, Component.text(text)) { name, body ->
+                formatMinecraft(config.chatFormat, name, body)
+            }.thenAccept { component ->
+                if (!closed.get()) inboundRelay.relayMinecraft(component)
+            }.exceptionally { error ->
+                log.warn("Could not render Telegram chat for player={}", linkedPlayerUuid, error)
+                null
+            }
+        } else CompletableFuture.completedFuture(null)
+
+        if (photo == null) {
+            gameDelivery.thenRun {
+                if (!closed.get()) relayToDiscord(syncMessage, portalChannel, null)
+            }
             return
         }
-        when {
-            config.chatDestination.matches(chatId, threadId) ->
-                propagateChatMessage(syncMessage, linkedPlayerUuid)
-            config.generalDestination.matches(chatId, threadId) -> propagateGeneralMessage(syncMessage)
+        if ((photo.size ?: 0L) > MAX_BRIDGE_PHOTO_BYTES) {
+            relayToDiscord(syncMessage, portalChannel, null, photoUnavailable = true)
+            return
+        }
+        executeWhenOpen(GetFile(photo.id)).whenComplete { file, error ->
+            if (closed.get()) return@whenComplete
+            scheduler.runAsync {
+                if (closed.get()) return@runAsync
+                val upload = try {
+                    if (error != null) throw error
+                    FileUpload.fromData(downloadBridgePhoto(file), photo.name).asSpoiler(incoming.hasMediaSpoiler == true)
+                } catch (failure: Exception) {
+                    log.warn("Telegram photo download failed message={} cause={}", syncMessage.messageId, failure.javaClass.simpleName)
+                    null
+                }
+                if (!closed.get()) {
+                    relayToDiscord(syncMessage, portalChannel, upload, photoUnavailable = upload == null)
+                }
+            }
         }
     }
 
@@ -459,41 +495,28 @@ open class TelegramBot(
         scheduler.runAsync { identity.updatePlayerName(playerUuid, playerName) }
     }
 
-    private fun propagateChatMessage(message: TelegramSyncMessage, playerId: UUID?) {
+    private fun relayToDiscord(
+        message: TelegramSyncMessage,
+        channel: PortalChatChannel,
+        photo: FileUpload?,
+        photoUnavailable: Boolean = false,
+    ) {
         val codec = ChannelSyncModule.textCodec()
         val translated = codec.telegramToDiscord(message)
-        minecraftRenderer.render(playerId, message.sender, Component.text(message.text)) { sender, body ->
-            formatMinecraft(config.chatFormat, sender, body)
-        }.thenAccept { component ->
-            if (closed.get()) return@thenAccept
-            inboundRelay.relayChat(
-                discordMessage =
-                    formatPlain(
-                        config.discordFormat,
-                        codec.safeDiscordPlainText(message.sender),
-                        translated.text,
-                    ),
-                minecraftMessage = component,
-                allowedDiscordUserMentionIds = translated.allowedUserMentionIds,
-            )
-        }.exceptionally { error ->
-            log.warn("Could not render Telegram chat for player={}", playerId, error)
-            null
-        }
-    }
-
-    private fun propagateGeneralMessage(message: TelegramSyncMessage) {
-        val codec = ChannelSyncModule.textCodec()
-        val translated = codec.telegramToDiscord(message)
-        inboundRelay.relayGeneral(
-            discordMessage =
-                formatPlain(
-                    config.discordFormat,
-                    codec.safeDiscordPlainText(message.sender),
-                    translated.text,
-                ),
-            allowedDiscordUserMentionIds = translated.allowedUserMentionIds,
+        // Only link to the original post. A Telegram file download URL contains the bot token.
+        val sourceLink = if ((photo != null || photoUnavailable) && message.chatId.startsWith("-100")) {
+            val topic = message.threadId?.let { "$it/" }.orEmpty()
+            "https://t.me/c/${message.chatId.removePrefix("-100")}/$topic${message.messageId}"
+        } else null
+        val body = if (photoUnavailable && sourceLink != null) {
+            "${translated.text}\n$sourceLink".trim()
+        } else translated.text.ifBlank { "📷" }
+        val discordMessage = formatPlain(
+            config.discordFormat,
+            codec.safeDiscordPlainText(message.sender),
+            body,
         )
+        inboundRelay.relayDiscord(channel, discordMessage, translated.allowedUserMentionIds, photo?.let { DiscordBridgePhoto(it, sourceLink) })
     }
 
     fun sendChatMessage(
@@ -532,6 +555,26 @@ open class TelegramBot(
         parseMode: TelegramParseMode = TelegramParseMode.NONE,
     ) {
         config.generalDestinations().forEach { sendTo(it, message, parseMode) }
+    }
+
+    internal fun sendBridgePhoto(
+        general: Boolean,
+        photo: ByteArray,
+        caption: String?,
+        spoiler: Boolean,
+        fileName: String,
+    ): CompletableFuture<Message> {
+        val destination = (if (general) config.generalDestination else config.chatDestination)
+            ?: return CompletableFuture.failedFuture(IllegalStateException("Telegram bridge destination unavailable"))
+        val method = SendPhoto(destination.chatId, InputFile(ByteArrayInputStream(photo), fileName))
+        method.messageThreadId = destination.threadId
+        method.caption = caption
+        method.parseMode = TelegramParseMode.HTML.apiValue
+        method.hasSpoiler = spoiler
+        return executeMediaWhenOpen(method).thenApply { sent ->
+            log.info("Telegram bridge photo sent thread={} message={}", destination.threadId, sent.messageId)
+            sent
+        }
     }
 
     private fun sendTo(
@@ -1256,32 +1299,31 @@ private class OptionalIconEditForumTopic : EditForumTopic() {
 }
 
 interface TelegramInboundRelay {
-    fun relayChat(
-        discordMessage: String,
-        minecraftMessage: Component,
-        allowedDiscordUserMentionIds: Set<String>,
-    )
+    fun relayMinecraft(message: Component)
 
-    fun relayGeneral(
+    fun relayDiscord(
+        channel: PortalChatChannel,
         discordMessage: String,
         allowedDiscordUserMentionIds: Set<String>,
+        photo: DiscordBridgePhoto?,
     )
 }
 
 private object VelocityTelegramInboundRelay : TelegramInboundRelay {
-    override fun relayChat(
-        discordMessage: String,
-        minecraftMessage: Component,
-        allowedDiscordUserMentionIds: Set<String>,
-    ) {
-        Velocity.discordBot?.sendChatMessage(discordMessage, allowedDiscordUserMentionIds)
-        Velocity.plugin?.sendMessageToAll(minecraftMessage)
+    override fun relayMinecraft(message: Component) {
+        Velocity.plugin?.sendMessageToAll(message)
     }
 
-    override fun relayGeneral(
+    override fun relayDiscord(
+        channel: PortalChatChannel,
         discordMessage: String,
         allowedDiscordUserMentionIds: Set<String>,
+        photo: DiscordBridgePhoto?,
     ) {
-        Velocity.discordBot?.sendGeneralMessage(discordMessage, allowedDiscordUserMentionIds)
+        val bot = Velocity.discordBot ?: return
+        when (channel) {
+            PortalChatChannel.GAME -> bot.sendChatMessage(discordMessage, allowedDiscordUserMentionIds, photo)
+            PortalChatChannel.COMMUNITY -> bot.sendGeneralMessage(discordMessage, allowedDiscordUserMentionIds, photo)
+        }
     }
 }

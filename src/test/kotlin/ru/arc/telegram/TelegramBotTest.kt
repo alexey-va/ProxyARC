@@ -1,5 +1,6 @@
 package ru.arc.telegram
 
+import com.sun.net.httpserver.HttpServer
 import io.kotest.assertions.throwables.shouldNotThrowAny
 import io.kotest.core.spec.style.FreeSpec
 import io.kotest.matchers.collections.shouldContainExactly
@@ -10,22 +11,30 @@ import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
 import io.mockk.verify
+import net.dv8tion.jda.api.utils.FileUpload
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.telegram.telegrambots.meta.api.methods.BotApiMethod
 import org.telegram.telegrambots.meta.api.methods.GetMe
+import org.telegram.telegrambots.meta.api.methods.GetFile
 import org.telegram.telegrambots.meta.api.methods.commands.SetMyCommands
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage
+import org.telegram.telegrambots.meta.api.methods.send.SendPhoto
 import org.telegram.telegrambots.meta.exceptions.TelegramApiRequestException
 import org.telegram.telegrambots.meta.api.objects.Chat
+import org.telegram.telegrambots.meta.api.objects.Document
+import org.telegram.telegrambots.meta.api.objects.File as TelegramFile
 import org.telegram.telegrambots.meta.api.objects.Message
 import org.telegram.telegrambots.meta.api.objects.MessageEntity
+import org.telegram.telegrambots.meta.api.objects.PhotoSize
 import org.telegram.telegrambots.meta.api.objects.Update
 import org.telegram.telegrambots.meta.api.objects.User
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup
 import org.telegram.telegrambots.meta.api.objects.commands.scope.BotCommandScopeAllPrivateChats
 import org.telegram.telegrambots.meta.generics.BotSession
 import ru.arc.core.TestTaskScheduler
+import ru.arc.discord.DiscordBridgePhoto
+import ru.arc.portal.PortalChatChannel
 import ru.arc.chat.ExternalChatMeta
 import ru.arc.chat.ExternalChatRenderer
 import ru.arc.ops.TelegramTopicMutation
@@ -41,6 +50,7 @@ import ru.arc.staff.StaffRequest
 import ru.arc.velocity.Velocity
 import java.io.EOFException
 import java.io.IOException
+import java.net.InetSocketAddress
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.nio.file.Files
@@ -496,6 +506,152 @@ class TelegramBotTest : FreeSpec({
         relay.discordChat shouldBe
             "**telegram_user** » ＠everyone \\$rawMention **hello**"
         relay.allowedDiscordUserMentionIds shouldBe emptySet()
+        bot.close()
+    }
+
+    "photo without a caption selects one full size and downloads over a fresh proxy connection" {
+        withPhotoProxy { settings, file, bytes ->
+            val scheduler = TestTaskScheduler()
+            val requested = mutableListOf<String>()
+            val relay = RecordingTelegramRelay()
+            val bot = TelegramBot(
+                config = TestTelegramConfig(generalDestination = TelegramDestination("-100100", 8)),
+                scheduler = scheduler,
+                inboundRelay = relay,
+                botOptions = settings.botOptions(),
+                apiExecutor = {
+                    requested += (it as GetFile).fileId
+                    CompletableFuture.completedFuture(file)
+                },
+            )
+            val update = telegramUpdate(-100100, 8, "Alex", "")
+            update.message.text = null
+            update.message.photo = listOf(
+                PhotoSize("full", "2", 1366, 706, 146397, null),
+                PhotoSize("thumb", "1", 90, 47, 1500, null),
+            )
+            bot.onUpdateReceived(update)
+            relay.generalCalls shouldBe 0
+            scheduler.executeImmediate()
+            requested shouldBe listOf("full")
+            relay.generalCalls shouldBe 1
+            relay.generalMessage shouldBe "**Alex** » 📷"
+            relay.photo!!.name shouldBe "photo.jpg"
+            relay.photo!!.data.readBytes().toList() shouldBe bytes.toList()
+            relay.discordChat shouldBe null
+            update.message.messageThreadId = 99
+            bot.onUpdateReceived(update)
+            update.message.messageThreadId = 8
+            update.message.hasProtectedContent = true
+            bot.onUpdateReceived(update)
+            update.message.hasProtectedContent = false
+            update.message.from.isBot = true
+            bot.onUpdateReceived(update)
+            scheduler.executeImmediate()
+            requested shouldBe listOf("full")
+            bot.close()
+        }
+    }
+
+    "image sent as a file keeps its spoiler and formatted caption while the game gets text immediately" {
+        withPhotoProxy { settings, file, _ ->
+            val scheduler = TestTaskScheduler()
+            val relay = RecordingTelegramRelay()
+            val bot = TelegramBot(
+                config = TestTelegramConfig(chatDestination = TelegramDestination("-100100", 7)),
+                scheduler = scheduler,
+                inboundRelay = relay,
+                apiExecutor = { CompletableFuture.completedFuture(file) },
+                botOptions = settings.botOptions(),
+            )
+            val update = telegramUpdate(-100100, 7, "Alex", "")
+            update.message.apply {
+                text = null
+                caption = "hello @everyone"
+                captionEntities = listOf(MessageEntity("bold", 0, 5))
+                hasMediaSpoiler = true
+                document = Document().apply {
+                    fileId = "id"
+                    fileName = "untrusted.png"
+                    mimeType = "image/png"
+                }
+            }
+            bot.onUpdateReceived(update)
+            PlainTextComponentSerializer.plainText().serialize(relay.minecraftChat) shouldBe
+                "󰼑 | Alex » hello @everyone"
+            relay.discordChat shouldBe null
+            scheduler.executeImmediate()
+            relay.discordChat shouldBe "**Alex** » **hello** ＠everyone"
+            relay.photo!!.name shouldBe "photo.png"
+            relay.photo!!.toAttachmentData(0).getBoolean("is_spoiler") shouldBe true
+            update.message.caption = null
+            update.message.captionEntities = null
+            bot.onUpdateReceived(update)
+            scheduler.executeImmediate()
+            relay.discordChat shouldBe "**Alex** » 📷"
+            relay.minecraftCalls shouldBe 1
+            relay.generalCalls shouldBe 0
+            bot.close()
+        }
+    }
+
+    "failed download preserves the caption and a late download stops on close" {
+        val relay = RecordingTelegramRelay()
+        val scheduler = TestTaskScheduler()
+        val bot = TelegramBot(
+            config = TestTelegramConfig(generalDestination = TelegramDestination("-100100", 8)),
+            scheduler = scheduler,
+            inboundRelay = relay,
+            apiExecutor = { CompletableFuture.failedFuture<TelegramFile>(IllegalStateException("unavailable")) },
+        )
+        val update = telegramUpdate(-100100, 8, "Alex", "")
+        update.message.caption = "hello"
+        update.message.photo = listOf(PhotoSize("full", "2", 1366, 706, 146397, null))
+        bot.onUpdateReceived(update)
+        scheduler.executeImmediate()
+        relay.generalMessage shouldBe "**Alex** » hello\nhttps://t.me/c/100/8/42"
+        relay.photo shouldBe null
+        update.message.caption = null
+        update.message.photo = listOf(PhotoSize("huge", "3", 4096, 4096, MAX_BRIDGE_PHOTO_BYTES + 1, null))
+        bot.onUpdateReceived(update)
+        relay.generalMessage shouldBe "**Alex** » https://t.me/c/100/8/42"
+        relay.generalCalls shouldBe 2
+        update.message.photo = listOf(PhotoSize("full", "2", 1366, 706, 146397, null))
+        bot.onUpdateReceived(update)
+        bot.close()
+        scheduler.executeImmediate()
+        relay.generalCalls shouldBe 2
+    }
+
+    "Discord photo uploads use the game or discussion topic and never the news topic" {
+        val requests = mutableListOf<SendPhoto>()
+        val bot = object : TelegramBot(
+            config = TestTelegramConfig(
+                chatDestination = TelegramDestination("-100100", 2),
+                generalDestination = TelegramDestination("-100100", 36),
+                informationDestination = TelegramDestination("-100100"),
+                mirrorGeneralToInformation = false,
+            ),
+            scheduler = TestTaskScheduler(),
+        ) {
+            override fun executeAsync(method: SendPhoto): CompletableFuture<Message> {
+                method.validate()
+                requests += method
+                return CompletableFuture.completedFuture(Message().apply { messageId = 123 })
+            }
+        }
+        val bytes = byteArrayOf(1, 2)
+        for (general in listOf(false, true)) {
+            bot.sendBridgePhoto(general, bytes, "Alex &amp; Co", true, "photo.png").join()
+        }
+        requests.map { it.chatId to it.messageThreadId } shouldBe listOf("-100100" to 2, "-100100" to 36)
+        requests.forEach {
+            it.caption shouldBe "Alex &amp; Co"
+            it.parseMode shouldBe "HTML"
+            it.hasSpoiler shouldBe true
+            it.photo.mediaName shouldBe "photo.png"
+            it.photo.newMediaStream.readBytes().toList() shouldBe bytes.toList()
+        }
         bot.close()
     }
 
@@ -957,28 +1113,49 @@ class TelegramBotTest : FreeSpec({
 
 private class RecordingTelegramRelay : TelegramInboundRelay {
     var discordChat: String? = null
+    var photo: FileUpload? = null
     var minecraftChat: Component = Component.empty()
     var generalCalls: Int = 0
     var generalMessage: String? = null
     var allowedDiscordUserMentionIds: Set<String> = emptySet()
 
-    override fun relayChat(
-        discordMessage: String,
-        minecraftMessage: Component,
-        allowedDiscordUserMentionIds: Set<String>,
-    ) {
-        discordChat = discordMessage
-        minecraftChat = minecraftMessage
-        this.allowedDiscordUserMentionIds = allowedDiscordUserMentionIds
+    var minecraftCalls = 0
+
+    override fun relayMinecraft(message: Component) {
+        minecraftCalls++
+        minecraftChat = message
     }
 
-    override fun relayGeneral(
+    override fun relayDiscord(
+        channel: PortalChatChannel,
         discordMessage: String,
         allowedDiscordUserMentionIds: Set<String>,
+        photo: DiscordBridgePhoto?,
     ) {
-        generalCalls++
-        generalMessage = discordMessage
+        this.photo = photo?.upload
         this.allowedDiscordUserMentionIds = allowedDiscordUserMentionIds
+        if (channel == PortalChatChannel.COMMUNITY) {
+            generalCalls++
+            generalMessage = discordMessage
+        } else discordChat = discordMessage
+    }
+}
+
+private fun withPhotoProxy(block: (TelegramProxySettings, TelegramFile, ByteArray) -> Unit) {
+    val proxy = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    val bytes = byteArrayOf(5, 6, 7)
+    proxy.createContext("/photo") { exchange ->
+        exchange.sendResponseHeaders(200, bytes.size.toLong())
+        exchange.responseBody.use { it.write(bytes) }
+    }
+    val file = object : TelegramFile() {
+        override fun getFileUrl(botToken: String) = "http://127.0.0.1:1/photo"
+    }
+    proxy.start()
+    try {
+        block(TelegramProxySettings(true, "127.0.0.1", proxy.address.port), file, bytes)
+    } finally {
+        proxy.stop(0)
     }
 }
 

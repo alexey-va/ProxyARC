@@ -2,6 +2,7 @@ package ru.arc.discord
 
 import net.dv8tion.jda.api.entities.Guild
 import net.dv8tion.jda.api.entities.Message
+import net.dv8tion.jda.api.utils.FileUpload
 import net.dv8tion.jda.api.utils.messages.MessageCreateBuilder
 import net.dv8tion.jda.api.utils.messages.MessageCreateData
 import net.kyori.adventure.text.Component
@@ -9,6 +10,8 @@ import net.kyori.adventure.text.event.ClickEvent
 import net.kyori.adventure.text.format.NamedTextColor
 import net.kyori.adventure.text.format.TextDecoration
 import ru.arc.channelsync.DiscordSyncTechnicalText
+
+class DiscordBridgePhoto(val upload: FileUpload, val sourceLink: String?)
 
 /** One safe translation boundary for messages crossing Minecraft and Discord. */
 internal class DiscordMessageCodec(
@@ -31,9 +34,14 @@ internal class DiscordMessageCodec(
         return (listOf(content).filter(String::isNotBlank) + extras).joinToString("\n").trim()
     }
 
-    fun discordToChannelSync(message: Message): Pair<String, DiscordSyncTechnicalText> {
+    fun discordToChannelSync(
+        message: Message,
+        excludedAttachments: Set<Message.Attachment> = emptySet(),
+    ): Pair<String, DiscordSyncTechnicalText> {
         val extras = buildList {
-            message.attachments.forEach { attachment -> add("📎 ${attachment.fileName}: ${attachment.url}") }
+            message.attachments.forEach { attachment ->
+                if (attachment !in excludedAttachments) add("📎 ${attachment.fileName}: ${attachment.url}")
+            }
             message.stickers.forEach { sticker -> add(":${sticker.name}:") }
         }
         val raw = (listOf(message.contentRaw).filter(String::isNotBlank) + extras).joinToString("\n").trim()
@@ -71,11 +79,13 @@ internal class DiscordMessageCodec(
     fun messageData(
         content: String,
         allowedUserMentionIds: Set<String> = emptySet(),
+        photo: FileUpload? = null,
     ): MessageCreateData =
         MessageCreateBuilder()
             .setContent(content)
             .setAllowedMentions(emptySet())
             .also { builder ->
+                if (photo != null) builder.addFiles(photo)
                 if (allowedUserMentionIds.isNotEmpty()) builder.mentionUsers(allowedUserMentionIds)
             }
             .build()

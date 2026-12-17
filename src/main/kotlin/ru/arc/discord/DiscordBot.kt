@@ -286,8 +286,9 @@ class DiscordBot : AutoCloseable, DiscordOpsGateway {
     fun sendChatMessage(
         message: String,
         allowedUserMentionIds: Set<String> = emptySet(),
+        photo: DiscordBridgePhoto? = null,
     ) {
-        chat.sendChatMessage(message, allowedUserMentionIds)
+        chat.sendChatMessage(message, allowedUserMentionIds, photo)
         notifications?.notifyMentions(message)
     }
 
@@ -297,7 +298,8 @@ class DiscordBot : AutoCloseable, DiscordOpsGateway {
     fun sendGeneralMessage(
         message: String,
         allowedUserMentionIds: Set<String> = emptySet(),
-    ) = chat.sendGeneralMessage(message, allowedUserMentionIds)
+        photo: DiscordBridgePhoto? = null,
+    ) = chat.sendGeneralMessage(message, allowedUserMentionIds, photo)
 
     fun clearChat(channelId: String) = chat.clearChat(channelId)
 

@@ -1,9 +1,12 @@
 package ru.arc.discord
 
+import net.dv8tion.jda.api.entities.Message
 import net.dv8tion.jda.api.events.message.MessageReceivedEvent
 import net.dv8tion.jda.api.events.message.MessageDeleteEvent
 import net.dv8tion.jda.api.events.message.MessageUpdateEvent
 import net.dv8tion.jda.api.entities.channel.concrete.TextChannel
+import net.dv8tion.jda.api.exceptions.ErrorResponseException
+import net.dv8tion.jda.api.exceptions.PermissionException
 import org.slf4j.LoggerFactory
 import ru.arc.ai.routing.ingress.ChatIngress
 import ru.arc.channelsync.ChannelSyncModule
@@ -12,12 +15,15 @@ import ru.arc.channelsync.telegramHtmlEscape
 import ru.arc.chat.ExternalChatRenderer
 import ru.arc.chat.ProxyGlobalChat
 import ru.arc.chat.ProxyGlobalChatSource
+import ru.arc.core.Tasks
 import ru.arc.ops.TelegramParseMode
 import ru.arc.portal.PortalChatChannel
 import ru.arc.portal.PortalChatMessage
 import ru.arc.portal.PortalChatSource
+import ru.arc.telegram.MAX_BRIDGE_PHOTO_BYTES
 import ru.arc.velocity.Velocity
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 
 internal class DiscordChatService(
     private val session: DiscordSession,
@@ -111,12 +117,14 @@ internal class DiscordChatService(
     fun sendChatMessage(
         message: String,
         allowedUserMentionIds: Set<String> = emptySet(),
+        photo: DiscordBridgePhoto? = null,
     ) {
         val snapshot = session.snapshot() ?: return
         sendBounded(
             snapshot.channels.chat,
             codec.minecraftToDiscord(message, snapshot.channels.chat.guild),
             allowedUserMentionIds,
+            photo,
         )
     }
 
@@ -135,12 +143,14 @@ internal class DiscordChatService(
     fun sendGeneralMessage(
         message: String,
         allowedUserMentionIds: Set<String> = emptySet(),
+        photo: DiscordBridgePhoto? = null,
     ) {
         val snapshot = session.snapshot() ?: return
         sendBounded(
             snapshot.channels.general,
             codec.minecraftToDiscord(message, snapshot.channels.general.guild),
             allowedUserMentionIds,
+            photo,
         )
     }
 
@@ -186,13 +196,7 @@ internal class DiscordChatService(
             null
         }
 
-        Velocity.telegramBot?.sendChatMessage(
-            configured.telegramMessage(
-                telegramHtmlEscape(author),
-                translateForTelegram(event).text,
-            ),
-            TelegramParseMode.HTML,
-        )
+        relayTelegram(event, configured, author, general = false)
 
         val proxy = Velocity.proxyServer ?: return
         val botId = event.jda.selfUser.id
@@ -213,25 +217,100 @@ internal class DiscordChatService(
 
     private fun relayGeneralInbound(event: MessageReceivedEvent) {
         val configured = config ?: return
-        val messageText = codec.discordToMinecraft(event.message)
-        if (messageText.isBlank()) return
-        val author = inboundAuthor(event)
-        Velocity.telegramBot?.sendGeneralMessage(
-            configured.telegramMessage(
-                telegramHtmlEscape(author),
-                translateForTelegram(event).text,
-            ),
-            TelegramParseMode.HTML,
-        )
+        if (codec.discordToMinecraft(event.message).isBlank()) return
+        relayTelegram(event, configured, inboundAuthor(event), general = true)
     }
 
-    private fun translateForTelegram(event: MessageReceivedEvent) =
-        codec.discordToChannelSync(event.message).let { (text, technical) ->
+    private fun relayTelegram(
+        event: MessageReceivedEvent,
+        configured: DiscordChatConfig,
+        author: String,
+        general: Boolean,
+    ) {
+        val telegram = Velocity.telegramBot ?: return
+        val escapedAuthor = telegramHtmlEscape(author)
+        fun format(sender: String, body: String) = if (body.isBlank()) sender else configured.telegramMessage(sender, body)
+        fun sendText(text: String) {
+            if (general) telegram.sendGeneralMessage(text, TelegramParseMode.HTML)
+            else telegram.sendChatMessage(text, TelegramParseMode.HTML)
+        }
+
+        val photos = buildMap {
+            event.message.attachments.forEach { attachment ->
+                telegramPhotoName(attachment)?.let { put(attachment, it) }
+            }
+        }
+        val translated = translateForTelegram(event, author, photos.keys)
+        val formatted = format(escapedAuthor, translated.text)
+        if (photos.isEmpty()) {
+            sendText(formatted)
+            return
+        }
+
+        val plainCaption = format(author, translated.plainText)
+        val caption = formatted.takeIf { plainCaption.codePointCount(0, plainCaption.length) <= TELEGRAM_CAPTION_LIMIT }
+        if (caption == null) sendText(formatted)
+
+        Tasks.scheduler.runAsync {
+            var pendingCaption = caption
+            val failed = mutableListOf<Message.Attachment>()
+            // Wait for each upload before downloading the next photo or consuming the caption.
+            photos.entries.fold(CompletableFuture.completedFuture(Unit)) { previous, (attachment, fileName) ->
+                previous.thenCompose {
+                    attachment.proxy.withClient(event.jda.httpClient).download()
+                }.thenCompose { stream ->
+                    val bytes = stream.use { it.readNBytes(MAX_BRIDGE_PHOTO_BYTES + 1) }
+                    require(bytes.size in 1..MAX_BRIDGE_PHOTO_BYTES) { "Discord photo size outside Telegram limits" }
+                    telegram.sendBridgePhoto(general, bytes, pendingCaption, attachment.isSpoiler, fileName)
+                }.handle { _, failure ->
+                    if (failure == null) {
+                        pendingCaption = null
+                    } else {
+                        failed += attachment
+                        log.warn(
+                            "Discord photo relay failed message={} cause={}",
+                            event.messageId,
+                            (failure.cause ?: failure).javaClass.simpleName,
+                        )
+                    }
+                }
+            }.thenRun {
+                if (pendingCaption != null) {
+                    sendText(format(escapedAuthor, translateForTelegram(event, author).text))
+                } else if (failed.isNotEmpty()) {
+                    val links = failed.joinToString("\n") { "📎 ${telegramHtmlEscape(it.fileName)}: ${telegramHtmlEscape(it.url)}" }
+                    sendText(format(escapedAuthor, links))
+                }
+            }
+        }
+    }
+
+    private fun telegramPhotoName(attachment: Message.Attachment): String? {
+        if (!attachment.isImage || attachment.isEphemeral || attachment.size !in 1..MAX_BRIDGE_PHOTO_BYTES) return null
+        val width = attachment.width
+        val height = attachment.height
+        if (minOf(width, height) <= 0 || width.toLong() + height > 10_000 || maxOf(width, height) > 20L * minOf(width, height)) {
+            return null
+        }
+        return when (attachment.contentType?.substringBefore(';')?.lowercase() ?: attachment.fileExtension?.lowercase()) {
+            "image/jpeg", "jpg", "jpeg" -> "photo.jpg"
+            "image/png", "png" -> "photo.png"
+            "image/webp", "webp" -> "photo.webp"
+            else -> null
+        }
+    }
+
+    private fun translateForTelegram(
+        event: MessageReceivedEvent,
+        author: String,
+        excludedAttachments: Set<Message.Attachment> = emptySet(),
+    ) =
+        codec.discordToChannelSync(event.message, excludedAttachments).let { (text, technical) ->
             ChannelSyncModule.textCodec().discordToTelegram(
                 DiscordSyncMessage(
                     channelId = event.channel.id,
                     messageId = event.messageId,
-                    sender = inboundAuthor(event),
+                    sender = author,
                     text = text,
                     technical = technical,
                 ),
@@ -248,12 +327,28 @@ internal class DiscordChatService(
         channel: TextChannel,
         message: String,
         allowedUserMentionIds: Set<String>,
+        photo: DiscordBridgePhoto? = null,
     ) {
-        splitMessage(message).forEach { part ->
-            channel.sendMessage(codec.messageData(part, allowedUserMentionIds)).queue(
-                {},
-                { error -> log.warn("Failed to send Discord bridge message: {}", error.javaClass.simpleName) },
-            )
+        splitMessage(message).forEachIndexed { index, part ->
+            val attachment = photo?.takeIf { index == 0 }
+            fun failed(error: Throwable) {
+                log.warn("Failed to send Discord bridge message photo={} cause={}", attachment != null, error.javaClass.simpleName)
+                // Retry as text only on a definite rejection, never after an ambiguous transport failure.
+                if (attachment != null && (error is PermissionException || error is IllegalArgumentException ||
+                        (error is ErrorResponseException && !error.isServerError))) {
+                    val fallback = attachment.sourceLink?.let { "$part\n$it" } ?: part
+                    sendBounded(channel, fallback, allowedUserMentionIds)
+                }
+            }
+            try {
+                channel.sendMessage(codec.messageData(part, allowedUserMentionIds, attachment?.upload)).queue(
+                    { sent -> if (attachment != null) log.info("Discord bridge photo sent message={}", sent.id) },
+                    ::failed,
+                )
+            } catch (error: RuntimeException) {
+                if (attachment == null) throw error
+                failed(error)
+            }
         }
     }
 
@@ -261,6 +356,7 @@ internal class DiscordChatService(
         private val log = LoggerFactory.getLogger(DiscordChatService::class.java)
         private const val DISCORD_MESSAGE_LIMIT = 2_000
         private const val REPLY_PREVIEW_LENGTH = 80
+        private const val TELEGRAM_CAPTION_LIMIT = 1_024
 
         internal fun splitMessage(message: String): List<String> {
             val remaining = ArrayDeque(message.trim().lines())

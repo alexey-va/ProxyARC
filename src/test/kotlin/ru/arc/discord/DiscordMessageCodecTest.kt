@@ -3,6 +3,13 @@ package ru.arc.discord
 import io.kotest.core.spec.style.FreeSpec
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
+import io.mockk.every
+import io.mockk.mockk
+import net.dv8tion.jda.api.entities.channel.concrete.TextChannel
+import net.dv8tion.jda.api.exceptions.PermissionException
+import net.dv8tion.jda.api.requests.restaction.MessageCreateAction
+import net.dv8tion.jda.api.utils.FileUpload
+import net.dv8tion.jda.api.utils.messages.MessageCreateData
 import net.kyori.adventure.text.TextComponent
 import java.util.UUID
 
@@ -43,6 +50,37 @@ class DiscordMessageCodecTest : FreeSpec({
         DiscordMessageCodec.sanitizeMinecraftFormatting(
             "<red>Сайт</red>: <font:arc:icon><color:#ff00aa>https://rus-crafting.ru</color></font> <!italic><obf:false>§aготов",
         ) shouldBe "Сайт: https://rus-crafting.ru готов"
+    }
+
+    "attaches photo bytes without granting extra mentions to captions" {
+        val upload = FileUpload.fromData(byteArrayOf(1, 2, 3), "photo.jpg")
+        val caption = "**Alex** » @everyone"
+        DiscordMessageCodec().messageData(caption, photo = upload).use { data ->
+            data.content shouldBe caption
+            data.allowedMentions shouldBe emptySet()
+            data.files.single() shouldBe upload
+        }
+    }
+
+    "Discord refusing an attachment preserves the caption and post link without pinging anyone" {
+        val attempts = mutableListOf<MessageCreateData>()
+        val channel = mockk<TextChannel>()
+        val action = mockk<MessageCreateAction>(relaxed = true)
+        every { channel.guild } returns mockk()
+        every { channel.sendMessage(capture(attempts)) } answers {
+            if (firstArg<MessageCreateData>().files.isNotEmpty()) throw PermissionException("Cannot attach files")
+            action
+        }
+        val session = DiscordSession()
+        session.activate(mockk(), DiscordChannels(null, null, null, channel, channel, null))
+        val service = DiscordChatService(session, null, DiscordMessageCodec(), mockk())
+        val upload = FileUpload.fromData(byteArrayOf(1), "photo.jpg")
+        val link = "https://t.me/c/100/36/42"
+        service.sendGeneralMessage("caption", photo = DiscordBridgePhoto(upload, link))
+        attempts.map { it.files.size } shouldBe listOf(1, 0)
+        attempts.last().content shouldBe "caption\n$link"
+        attempts.last().allowedMentions shouldBe emptySet()
+        attempts.forEach { it.close() }
     }
 
     "builds clickable direct and masked links" {
