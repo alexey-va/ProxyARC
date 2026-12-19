@@ -47,7 +47,7 @@ interface JoinMessageSource {
 }
 
 interface JoinAnnouncementSink {
-    fun publish(announcement: PublishedAnnouncement)
+    fun publish(playerId: UUID, announcement: PublishedAnnouncement)
 }
 
 interface ProxyLifecycle {
@@ -95,14 +95,14 @@ class JoinAnnouncementService(
         scheduler.runLater(20) {
             if (!isCurrent(session)) return@runLater
             if (kind == JoinAnnouncementKind.FIRST_TIME) {
-                sink.publish(PublishedAnnouncement(player.playerName, kind, null, permissions.external))
+                sink.publish(player.playerId, PublishedAnnouncement(player.playerName, kind, null, permissions.external))
             } else {
                 messageSource.load(player.playerName, kind, effectivePermissions).whenComplete { customMessage, error ->
                     if (!isCurrent(session)) return@whenComplete
                     if (error != null) {
                         log.warn("Could not load {} message for {}", kind, player.playerName, error)
                     }
-                    sink.publish(PublishedAnnouncement(player.playerName, kind, customMessage, permissions.external))
+                    sink.publish(player.playerId, PublishedAnnouncement(player.playerName, kind, customMessage, permissions.external))
                 }
             }
         }
@@ -125,6 +125,7 @@ class JoinAnnouncementService(
                         log.warn("Could not load leave message for {}", player.playerName, error)
                     }
                     sink.publish(
+                        player.playerId,
                         PublishedAnnouncement(
                             player.playerName,
                             JoinAnnouncementKind.LEAVE,

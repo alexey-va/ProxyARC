@@ -5,6 +5,7 @@ import com.velocitypowered.api.proxy.ProxyServer
 import com.velocitypowered.api.proxy.ServerConnection
 import org.slf4j.Logger
 import ru.arc.core.BoundedAsyncExecutor
+import ru.arc.ignore.ProxyIgnores
 import ru.arc.velocity.Velocity
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
@@ -100,7 +101,8 @@ internal class PortalPrivateMessages(
         val now = clock()
         if (closed || !message.isLive(now) || onlineSender(message.senderUuid) !== sender ||
             (sender != null && isIsolated(sender)) ||
-            currentConnection(recipient) !== connection || isIsolated(recipient)
+            currentConnection(recipient) !== connection || isIsolated(recipient) ||
+            ProxyIgnores.ignores(recipient, message.senderUuid)
         ) return unavailable()
 
         val deadline = minOf(message.expiresAt, now + RECEIPT_TIMEOUT_MILLIS)

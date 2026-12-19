@@ -25,6 +25,7 @@ class JoinAnnouncementServiceTest : FreeSpec({
         fixture.service.onPostLogin(secondConnection, AnnouncementPermissions(external = false, repeat = true))
         fixture.scheduler.tick(20)
 
+        fixture.sink.playerIds shouldBe listOf(firstConnection.playerId, secondConnection.playerId)
         fixture.sink.published shouldContainExactly
             listOf(
                 PublishedAnnouncement("Alex", JoinAnnouncementKind.FIRST_TIME, null, publishExternally = false),
@@ -80,6 +81,7 @@ class JoinAnnouncementServiceTest : FreeSpec({
         fixture.service.onDisconnect(connection)
         fixture.scheduler.tick(20)
 
+        fixture.sink.playerIds shouldBe listOf(connection.playerId)
         fixture.sink.published shouldContainExactly
             listOf(
                 PublishedAnnouncement(
@@ -240,8 +242,10 @@ private class TestMessageSource : JoinMessageSource {
 
 private class RecordingAnnouncementSink : JoinAnnouncementSink {
     val published = mutableListOf<PublishedAnnouncement>()
+    val playerIds = mutableListOf<UUID>()
 
-    override fun publish(announcement: PublishedAnnouncement) {
+    override fun publish(playerId: UUID, announcement: PublishedAnnouncement) {
+        playerIds += playerId
         published += announcement
     }
 }

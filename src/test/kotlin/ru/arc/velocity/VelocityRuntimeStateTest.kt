@@ -13,6 +13,8 @@ import ru.arc.core.ModuleRegistry
 import ru.arc.core.Tasks
 import ru.arc.core.TestTaskScheduler
 import ru.arc.core.VelocityArcRuntime
+import ru.arc.core.modules.ListenersModule
+import ru.arc.ignore.ProxyIgnores
 import ru.arc.portal.PORTAL_PRIVATE_CHANNEL
 import ru.arc.portal.PortalBridgeModule
 import java.nio.file.Files
@@ -53,6 +55,41 @@ class VelocityRuntimeStateTest : FreeSpec({
         Velocity.plugin shouldBe null
         Velocity.proxyServer shouldBe null
         Velocity.dataFolder shouldBe null
+    }
+
+    "the ignore channel and listener are available before the first join, including without the TAB plugin" {
+        val server = mockk<ProxyServer>(relaxed = true)
+        val logger = mockk<Logger>(relaxed = true)
+        val plugin = Velocity(server, logger, dataPath)
+        val channels = server.channelRegistrar
+        val events = server.eventManager
+        val previousFirstJoin = Velocity.firstJoinData
+        val clock = TestTaskScheduler()
+        Velocity.plugin = plugin
+        Velocity.proxyServer = server
+        Velocity.logger = logger
+        Velocity.dataFolder = dataPath
+        Velocity.firstJoinData = mockk()
+        every { server.pluginManager.isLoaded("tab") } returns false
+        try {
+            Tasks.withScheduler(clock) {
+                try {
+                    ListenersModule.init()
+                    ListenersModule.reload()
+                    ProxyIgnores.channel.id shouldBe "arc:ignore"
+                    verify(exactly = 1) { channels.register(ProxyIgnores.channel) }
+                    verify(exactly = 1) { events.register(plugin, ProxyIgnores) }
+                    clock.timerCount() shouldBe 0
+                } finally {
+                    ListenersModule.shutdown()
+                }
+            }
+            verify(exactly = 1) { channels.unregister(ProxyIgnores.channel) }
+            verify(exactly = 1) { events.unregisterListener(plugin, ProxyIgnores) }
+            ProxyIgnores.diagnostics().startsWith("ignore active=false viewers=0 ") shouldBe true
+        } finally {
+            Velocity.firstJoinData = previousFirstJoin
+        }
     }
 
     "missing runtime references should fail with explicit state errors" {

@@ -3,6 +3,7 @@ package ru.arc.velocity
 import com.velocitypowered.api.command.CommandSource
 import com.velocitypowered.api.command.SimpleCommand
 import ru.arc.Utils
+import ru.arc.ignore.ProxyIgnores
 import ru.arc.core.modules.ProxyArcReload
 import ru.arc.discord.DiscordVerificationAdminCommand
 import java.time.Duration
@@ -23,6 +24,7 @@ class ProxyARCCommand : SimpleCommand {
                 commandSource,
                 Utils.mm(
                     "<green>ProxyARC\n" +
+                        "<gray>/proxyarc debug — состояние игнора и списка игроков\n" +
                         "<gray>/proxyarc reload — конфиги и безопасные модули\n" +
                         "<gray>/proxyarc restart [-delay 30s] — countdown и graceful restart\n" +
                         "<gray>/proxyarc restart cancel — отменить countdown\n" +
@@ -33,6 +35,10 @@ class ProxyARCCommand : SimpleCommand {
             return
         }
         when {
+            args[0].equals("debug", ignoreCase = true) -> {
+                val version = Velocity::class.java.getAnnotation(com.velocitypowered.api.plugin.Plugin::class.java).version
+                Velocity.sendMessageTo(commandSource, net.kyori.adventure.text.Component.text("ProxyARC=$version · ${ProxyIgnores.diagnostics()}"))
+            }
             args[0].equals("reload", ignoreCase = true) -> {
                 val result = ProxyArcReload.reloadSupported()
                 val reloaded = result.reloaded.joinToString(", ")
@@ -164,7 +170,7 @@ class ProxyARCCommand : SimpleCommand {
 
     companion object {
         private const val DEFAULT_RESTART_DELAY_SECONDS = 30L
-        private val ROOT_SUGGESTIONS = listOf("reload", "restart", "discord", "cleardiscord")
+        private val ROOT_SUGGESTIONS = listOf("debug", "reload", "restart", "discord", "cleardiscord")
         private val RESTART_DELAYS = listOf("10s", "30s", "1m", "3m", "5m")
     }
 }

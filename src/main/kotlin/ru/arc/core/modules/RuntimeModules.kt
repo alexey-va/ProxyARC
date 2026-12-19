@@ -6,6 +6,7 @@ import ru.arc.core.Tasks
 import ru.arc.core.repeating
 import ru.arc.events.ArcEventsChatConfig
 import ru.arc.events.ArcEventsChatIsolation
+import ru.arc.ignore.ProxyIgnores
 import ru.arc.join.JoinAnnouncementConfig
 import ru.arc.join.JoinAnnouncementService
 import ru.arc.join.RedisJoinMessageSource
@@ -49,6 +50,10 @@ object ListenersModule : PluginModule {
             ingressSessions = sessions
             register(sessions)
         }
+        ProxyIgnores.start(server, Tasks.scheduler)
+        server.channelRegistrar.register(ProxyIgnores.channel)
+        register(ProxyIgnores)
+        Velocity.requireLogger().info("Ignore audience ready · {}", ProxyIgnores.diagnostics())
         val chatIsolation = ArcEventsChatIsolation(settings = ArcEventsChatConfig::load)
         server.channelRegistrar.register(ArcEventsChatIsolation.CHANNEL)
         register(chatIsolation)
@@ -95,6 +100,8 @@ object ListenersModule : PluginModule {
         eventsChatIsolation?.clear()
         registeredListeners.forEach { server?.eventManager?.unregisterListener(Velocity.plugin, it) }
         registeredListeners.clear()
+        server?.channelRegistrar?.unregister(ProxyIgnores.channel)
+        ProxyIgnores.close()
         ingressSessions?.close()
         ingressSessions = null
         pillory?.close()

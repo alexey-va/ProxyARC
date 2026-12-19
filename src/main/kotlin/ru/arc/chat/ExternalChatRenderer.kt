@@ -44,12 +44,12 @@ class ExternalChatRenderer(
      * LuckPerms. A null UUID deliberately skips the provider so an unlinked name cannot request
      * another player's prefix.
      */
-    public fun render(
+    public fun <T> render(
         playerId: UUID?,
         playerName: String,
         message: Component,
-        formatter: (Component, Component) -> Component,
-    ): CompletableFuture<Component> {
+        formatter: (Component, Component) -> T,
+    ): CompletableFuture<T> {
         val style = ChatStyle.from(configProvider())
         val metadata = lookupMeta(playerId)
         return metadata.thenApply { meta ->

@@ -40,7 +40,7 @@ class VelocityJoinAnnouncementSink(
     private val config: JoinAnnouncementConfig,
     private val logger: Logger,
 ) : JoinAnnouncementSink {
-    override fun publish(announcement: PublishedAnnouncement) {
+    override fun publish(playerId: UUID, announcement: PublishedAnnouncement) {
         announcement.destinations().forEach { destination ->
             when (destination) {
                 JoinAnnouncementDestination.DISCORD ->
@@ -66,7 +66,7 @@ class VelocityJoinAnnouncementSink(
                             val serverName = player.currentServer.map { it.serverInfo.name }.orElse(null)
                             config.allowsMinecraftRecipient(serverName)
                         }
-                        Velocity.sendMessageToPlayers(recipients, component)
+                        Velocity.sendMessageToPlayers(recipients, playerId) { component }
                     }
             }
         }

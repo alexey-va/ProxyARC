@@ -12,7 +12,7 @@ class PortalOutboundChatTest : FreeSpec({
         var minecraftAvailable = false
         val delivery = PortalOutboundChatDelivery(
             formatter = PortalOutboundChatFormatter("%player_name% » %message%", "%player_name% » %message%"),
-            minecraft = PortalMinecraftChatSink { minecraftAvailable },
+            minecraft = PortalMinecraftChatSink { _, _ -> minecraftAvailable },
             discord = RecordingCommunitySink(accept = false),
             telegram = RecordingCommunitySink(),
             recordGame = { recorded += it },
@@ -29,6 +29,7 @@ class PortalOutboundChatTest : FreeSpec({
 
     "game delivery treats portal content as literal text and fans out after Minecraft accepts it" {
         val minecraft = mutableListOf<Component>()
+        val senderIds = mutableListOf<UUID>()
         val discord = RecordingCommunitySink()
         val telegram = RecordingCommunitySink()
         val delivery =
@@ -38,13 +39,19 @@ class PortalOutboundChatTest : FreeSpec({
                         "<dark_aqua>Сайт</dark_aqua> <dark_gray>| <gray>%player_name% <dark_gray>» <white>%message%",
                         "%player_name% » %message%",
                     ),
-                minecraft = PortalMinecraftChatSink { message -> minecraft += message; true },
+                minecraft = PortalMinecraftChatSink { message, senderId ->
+                    minecraft += message
+                    senderIds += senderId
+                    true
+                },
                 discord = discord,
                 telegram = telegram,
             )
 
-        delivery.deliver(message(content = "<red>@everyone</red>")) shouldBe true
+        val game = message(content = "<red>@everyone</red>")
+        delivery.deliver(game) shouldBe true
 
+        senderIds shouldBe listOf(game.authorUuid)
         PlainTextComponentSerializer.plainText().serialize(minecraft.single()) shouldBe
             "Сайт | Explorer » <red>@everyone</red>"
         discord.game.single() shouldBe "Explorer » <red>@everyone</red>"
@@ -57,7 +64,7 @@ class PortalOutboundChatTest : FreeSpec({
         val delivery =
             PortalOutboundChatDelivery(
                 formatter = PortalOutboundChatFormatter("%player_name% » %message%", "%player_name% » %message%"),
-                minecraft = PortalMinecraftChatSink { false },
+                minecraft = PortalMinecraftChatSink { _, _ -> false },
                 discord = discord,
                 telegram = telegram,
             )
@@ -74,7 +81,10 @@ class PortalOutboundChatTest : FreeSpec({
         val delivery =
             PortalOutboundChatDelivery(
                 formatter = PortalOutboundChatFormatter("%player_name% » %message%", "%player_name% » %message%"),
-                minecraft = PortalMinecraftChatSink { minecraftCalls += 1; true },
+                minecraft = PortalMinecraftChatSink { _, _ ->
+                    minecraftCalls += 1
+                    true
+                },
                 discord = discord,
                 telegram = telegram,
             )
@@ -91,7 +101,7 @@ class PortalOutboundChatTest : FreeSpec({
         val delivery =
             PortalOutboundChatDelivery(
                 formatter = PortalOutboundChatFormatter("%player_name% » %message%", "%player_name% » %message%"),
-                minecraft = PortalMinecraftChatSink { true },
+                minecraft = PortalMinecraftChatSink { _, _ -> true },
                 discord = discord,
                 telegram = telegram,
             )

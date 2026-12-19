@@ -210,7 +210,7 @@ open class TelegramBot(
             minecraftRenderer.render(linkedPlayerUuid, sender, Component.text(text)) { name, body ->
                 formatMinecraft(config.chatFormat, name, body)
             }.thenAccept { component ->
-                if (!closed.get()) inboundRelay.relayMinecraft(component)
+                if (!closed.get()) inboundRelay.relayMinecraft(component, linkedPlayerUuid)
             }.exceptionally { error ->
                 log.warn("Could not render Telegram chat for player={}", linkedPlayerUuid, error)
                 null
@@ -1299,7 +1299,7 @@ private class OptionalIconEditForumTopic : EditForumTopic() {
 }
 
 interface TelegramInboundRelay {
-    fun relayMinecraft(message: Component)
+    fun relayMinecraft(message: Component, senderId: UUID?)
 
     fun relayDiscord(
         channel: PortalChatChannel,
@@ -1310,8 +1310,8 @@ interface TelegramInboundRelay {
 }
 
 private object VelocityTelegramInboundRelay : TelegramInboundRelay {
-    override fun relayMinecraft(message: Component) {
-        Velocity.plugin?.sendMessageToAll(message)
+    override fun relayMinecraft(message: Component, senderId: UUID?) {
+        Velocity.plugin?.sendChatToAll(senderId) { message }
     }
 
     override fun relayDiscord(

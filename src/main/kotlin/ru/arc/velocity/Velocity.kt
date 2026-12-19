@@ -58,6 +58,7 @@ import ru.arc.FirstJoinData
 import ru.arc.hooks.HooksModule
 import ru.arc.hooks.LiteBansHook
 import ru.arc.hooks.LuckpermsHook
+import ru.arc.ignore.ProxyIgnores
 import ru.arc.telegram.TelegramBot
 import ru.arc.telegram.TelegramModule
 import ru.arc.channelsync.ChannelSyncModule
@@ -69,12 +70,13 @@ import ru.arc.rtp.ProxyRtpConfig
 import ru.arc.rtp.RtpCommand
 import ru.arc.rtp.RtpRequestManager
 import java.nio.file.Path
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 @Plugin(
     id = "proxyarc",
     name = "ProxyARC",
-    version = "1.0.30",
+    version = "1.0.31",
     dependencies = [
         Dependency(id = "tab", optional = true),
         Dependency(id = "skinsrestorer", optional = true),
@@ -277,6 +279,10 @@ class Velocity @Inject constructor(
         sendMessageToPlayers(server.allPlayers, component)
     }
 
+    internal fun sendChatToAll(senderId: UUID?, messageFor: (Player) -> Component) {
+        sendMessageToPlayers(server.allPlayers, senderId, messageFor)
+    }
+
     override fun onlinePlayerNames(): Collection<String> =
         server.allPlayers.map { it.username }
 
@@ -372,14 +378,26 @@ class Velocity @Inject constructor(
         internal fun requireLogger(): Logger =
             checkNotNull(logger) { "ProxyARC logger is not initialized" }
 
-        /** Sends a proxy-wide message through the ArcEvents audience boundary. */
+        /** System messages have no player author. */
         fun sendMessageToPlayers(
             players: Iterable<Player>,
             component: Component,
+        ): Int = sendMessageToPlayers(players, null) { component }
+
+        /** Only an authenticated Minecraft UUID can identify the sender of a bridged message. */
+        internal fun sendMessageToPlayers(
+            players: Iterable<Player>,
+            senderId: UUID?,
+            messageFor: (Player) -> Component,
         ): Int {
             val recipients = eventsChatIsolation?.recipients(players) ?: players.toList()
-            recipients.forEach { it.sendMessage(component) }
-            return recipients.size
+            var delivered = 0
+            for (viewer in recipients) {
+                if (senderId != null && ProxyIgnores.ignores(viewer, senderId)) continue
+                viewer.sendMessage(messageFor(viewer))
+                delivered++
+            }
+            return delivered
         }
 
         /** Delivers a player-directed message unless the player is in an isolated ArcEvents lease. */

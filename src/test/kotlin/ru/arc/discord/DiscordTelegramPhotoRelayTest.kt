@@ -1,5 +1,7 @@
 package ru.arc.discord
 
+import com.velocitypowered.api.proxy.Player
+import com.velocitypowered.api.proxy.ProxyServer
 import io.kotest.core.spec.style.FreeSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.every
@@ -15,8 +17,10 @@ import net.dv8tion.jda.api.entities.channel.concrete.TextChannel
 import net.dv8tion.jda.api.entities.channel.unions.MessageChannelUnion
 import net.dv8tion.jda.api.events.message.MessageReceivedEvent
 import net.dv8tion.jda.api.utils.NamedAttachmentProxy
+import net.kyori.adventure.text.Component
 import okhttp3.OkHttpClient
 import org.telegram.telegrambots.meta.api.objects.Message as TelegramMessage
+import ru.arc.chat.ExternalChatMeta
 import ru.arc.chat.ExternalChatRenderer
 import ru.arc.chat.ProxyGlobalChat
 import ru.arc.chat.ProxyGlobalChatService
@@ -25,18 +29,64 @@ import ru.arc.config.Config
 import ru.arc.config.EmptyConfig
 import ru.arc.core.Tasks
 import ru.arc.core.TestTaskScheduler
+import ru.arc.ignore.ProxyIgnores
 import ru.arc.ops.TelegramParseMode
 import ru.arc.portal.PortalBridgeService
 import ru.arc.telegram.MAX_BRIDGE_PHOTO_BYTES
 import ru.arc.telegram.TelegramBot
+import ru.arc.util.TextUtils
 import ru.arc.velocity.Velocity
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.nio.file.Path
 import java.time.OffsetDateTime
+import java.util.UUID
 import java.util.concurrent.CompletableFuture
 
 class DiscordTelegramPhotoRelayTest : FreeSpec({
+    "a Discord reply hides the author or only the quoted text for the corresponding Minecraft viewer" {
+        val senderId = UUID.randomUUID()
+        val quotedId = UUID.randomUUID()
+        val ignoresSender = mockk<Player>(relaxed = true)
+        val ignoresQuote = mockk<Player>(relaxed = true)
+        val observer = mockk<Player>(relaxed = true)
+        val proxy = mockk<ProxyServer> {
+            every { allPlayers } returns listOf(ignoresSender, ignoresQuote, observer)
+        }
+        val event = messageEvent("chat", "answer", emptyList())
+        val quoted = messageEvent("chat", "earlier", emptyList()).message
+        val quotedAuthor = mockk<User> {
+            every { id } returns "789"
+            every { effectiveName } returns "Other"
+        }
+        every { quoted.author } returns quotedAuthor
+        every { quoted.member } returns null
+        val answer = event.message
+        every { answer.referencedMessage } returns quoted
+        val telegram = photoBot()
+        val previousPlugin = Velocity.plugin
+        mockkObject(ProxyIgnores)
+        try {
+            every { ProxyIgnores.ignores(any(), any()) } answers {
+                (firstArg<Player>() === ignoresSender && secondArg<UUID>() == senderId) ||
+                    (firstArg<Player>() === ignoresQuote && secondArg<UUID>() == quotedId)
+            }
+            Velocity.plugin = Velocity(proxy, mockk(), Path.of("."))
+            withTelegramBot(telegram, mapOf("123" to senderId, "789" to quotedId)) { service, _ ->
+                service.onMessage(event)
+            }
+        } finally {
+            Velocity.plugin = previousPlugin
+            unmockkObject(ProxyIgnores)
+        }
+
+        verify(exactly = 0) { ignoresSender.sendMessage(any<Component>()) }
+        verify(exactly = 1) { ignoresQuote.sendMessage(match<Component> { TextUtils.plain(it) == "Alex & Co » answer" }) }
+        verify(exactly = 1) { observer.sendMessage(match<Component> { TextUtils.plain(it) == "Alex & Co ← Other [earlier] answer" }) }
+        verify(exactly = 1) { telegram.sendChatMessage("Alex &amp; Co » answer", TelegramParseMode.HTML) }
+    }
+
     "downloads a Discord general photo and preserves an HTML caption at Telegram's character limit" {
         val bytes = byteArrayOf(1, 2, 3)
         val stream = TrackingStream(bytes)
@@ -226,7 +276,11 @@ private fun messageEvent(channelId: String, text: String, attachments: List<Mess
     }
 }
 
-private fun withTelegramBot(telegram: TelegramBot, block: (DiscordChatService, TestTaskScheduler) -> Unit) {
+private fun withTelegramBot(
+    telegram: TelegramBot,
+    links: Map<String, UUID> = emptyMap(),
+    block: (DiscordChatService, TestTaskScheduler) -> Unit,
+) {
     val previousTelegram = Velocity.telegramBot
     val game = mockk<TextChannel> { every { id } returns "chat" }
     val general = mockk<TextChannel> { every { id } returns "general" }
@@ -234,9 +288,17 @@ private fun withTelegramBot(telegram: TelegramBot, block: (DiscordChatService, T
     val config = mockk<Config> {
         every { string("formats.telegram", "") } returns "%player_name% » %message%"
         every { string("formats.minecraft", "") } returns "%player_name% » %message%"
+        every { string("formats.minecraft-reply", any()) } returns "%player_name% ← %reply_name% [%reply_preview%] %message%"
     }
-    val renderer = ExternalChatRenderer(configProvider = { EmptyConfig })
-    val service = DiscordChatService(session, DiscordChatConfig(config), DiscordMessageCodec(), mockk(), minecraftRenderer = renderer)
+    val renderer = ExternalChatRenderer(
+        metaProvider = { CompletableFuture.completedFuture(ExternalChatMeta()) },
+        configProvider = { EmptyConfig },
+    )
+    val service = DiscordChatService(
+        session, DiscordChatConfig(config), DiscordMessageCodec(), mockk(),
+        playerIdByDiscordUserId = links::get,
+        minecraftRenderer = renderer,
+    )
     val scheduler = TestTaskScheduler()
     try {
         Velocity.telegramBot = telegram

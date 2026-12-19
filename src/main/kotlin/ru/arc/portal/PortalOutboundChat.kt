@@ -8,6 +8,7 @@ import ru.arc.chat.ProxyGlobalChatService
 import ru.arc.chat.ProxyGlobalChatSource
 import ru.arc.ops.TelegramParseMode
 import ru.arc.velocity.Velocity
+import java.util.UUID
 
 internal class PortalOutboundChatFormatter(
     private val minecraftFormat: String,
@@ -69,7 +70,7 @@ internal class PortalOutboundChatFormatter(
 }
 
 internal fun interface PortalMinecraftChatSink {
-    fun send(message: Component): Boolean
+    fun send(message: Component, senderId: UUID): Boolean
 }
 
 internal interface PortalCommunityChatSink {
@@ -79,9 +80,9 @@ internal interface PortalCommunityChatSink {
 }
 
 internal object VelocityPortalMinecraftChatSink : PortalMinecraftChatSink {
-    override fun send(message: Component): Boolean {
+    override fun send(message: Component, senderId: UUID): Boolean {
         val plugin = Velocity.plugin ?: return false
-        plugin.sendMessageToAll(message)
+        plugin.sendChatToAll(senderId) { message }
         return true
     }
 }
@@ -139,7 +140,7 @@ internal class PortalOutboundChatDelivery(
         val external = formatter.external(message.authorName, message.content)
         return when (message.channel) {
             PortalChatChannel.GAME -> {
-                val minecraftAccepted = minecraft.send(formatter.minecraft(message.authorName, message.content))
+                val minecraftAccepted = minecraft.send(formatter.minecraft(message.authorName, message.content), message.authorUuid)
                 if (!minecraftAccepted) return false
                 synchronized(recordedGameIds) {
                     if (recordedGameIds.add(message.id)) {

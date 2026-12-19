@@ -12,6 +12,8 @@ import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
 import org.slf4j.Logger
+import ru.arc.core.TestTaskScheduler
+import ru.arc.ignore.ProxyIgnores
 import java.io.DataInputStream
 import java.net.InetSocketAddress
 import java.nio.ByteBuffer
@@ -86,6 +88,29 @@ class PortalPrivateMessagesTest : FreeSpec({
             f.acknowledged.get(5, TimeUnit.SECONDS) shouldBe "unavailable"
             f.sends.get() shouldBe 0
             moderated shouldBe (SENDER_UUID to "192.0.2.13")
+        }
+    }
+
+    "an ignore added during authorization blocks the launcher PM before dispatch to Paper" {
+        val requested = CompletableFuture<Unit>()
+        val permitted = CompletableFuture<Boolean>()
+        Fixture(permitted = {
+            requested.complete(Unit)
+            permitted
+        }).use { f ->
+            ProxyIgnores.start(f.proxy, TestTaskScheduler())
+            try {
+                f.delivery.poll()
+                requested.get(5, TimeUnit.SECONDS)
+                val payload = ByteBuffer.allocate(18).put(1)
+                    .putLong(SENDER_UUID.mostSignificantBits).putLong(SENDER_UUID.leastSignificantBits).put(1).array()
+                ProxyIgnores.onPluginMessage(PluginMessageEvent(f.connection, f.recipient, ProxyIgnores.channel, payload))
+                permitted.complete(true)
+                f.acknowledged.get(5, TimeUnit.SECONDS) shouldBe "unavailable"
+                f.sends.get() shouldBe 0
+            } finally {
+                ProxyIgnores.close()
+            }
         }
     }
 
@@ -172,7 +197,7 @@ private class Fixture(
     val recipient = mockk<Player>()
     val connection = mockk<ServerConnection>()
     private val sender = mockk<Player>()
-    private val proxy = mockk<ProxyServer>()
+    val proxy = mockk<ProxyServer>()
     private val logger = mockk<Logger>(relaxed = true)
     private val config = TestPortalBridgeConfig()
     private val bridge = PortalBridgeService(

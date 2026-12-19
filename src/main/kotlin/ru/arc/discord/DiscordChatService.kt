@@ -16,6 +16,7 @@ import ru.arc.chat.ExternalChatRenderer
 import ru.arc.chat.ProxyGlobalChat
 import ru.arc.chat.ProxyGlobalChatSource
 import ru.arc.core.Tasks
+import ru.arc.ignore.ProxyIgnores
 import ru.arc.ops.TelegramParseMode
 import ru.arc.portal.PortalChatChannel
 import ru.arc.portal.PortalChatMessage
@@ -45,7 +46,7 @@ internal class DiscordChatService(
                 snapshot.channels.general.id -> PortalChatChannel.COMMUNITY
                 else -> null
             }
-        val linkedPlayerUuid = Velocity.discordBot?.findIdentityByDiscordUser(event.author.id)?.playerUuid
+        val linkedPlayerUuid = playerIdByDiscordUserId(event.author.id)
         val author = inboundAuthor(event)
         if (portalChannel == PortalChatChannel.GAME && genericMessage.isNotBlank()) {
             ProxyGlobalChat.service.record(
@@ -84,7 +85,7 @@ internal class DiscordChatService(
             return
         }
         when (event.channel.id) {
-            snapshot.channels.chat.id -> relayChatInbound(event)
+            snapshot.channels.chat.id -> relayChatInbound(event, linkedPlayerUuid)
             snapshot.channels.general.id -> relayGeneralInbound(event)
         }
     }
@@ -162,7 +163,7 @@ internal class DiscordChatService(
         cleaner.stop(channelId)
     }
 
-    private fun relayChatInbound(event: MessageReceivedEvent) {
+    private fun relayChatInbound(event: MessageReceivedEvent, linkedPlayerUuid: UUID?) {
         val configured = config ?: return
         val activeSession = session.snapshot() ?: return
         val author = inboundAuthor(event)
@@ -171,26 +172,29 @@ internal class DiscordChatService(
         log.info("Discord chat relay from user={} chars={}", event.author.id, messageText.length)
 
         val referenced = event.message.referencedMessage
+        val quotedPlayerUuid = referenced?.let { playerIdByDiscordUserId(it.author.id) }
         minecraftRenderer.render(
-            playerIdByDiscordUserId(event.author.id),
+            linkedPlayerUuid,
             author,
             codec.minecraftBody(messageText),
-        ) { sender, body ->
-            if (referenced == null) {
-                configured.minecraftMessage(author, body, sender)
-            } else {
+            ::Pair,
+        ).thenAccept { (sender, body) ->
+            if (session.snapshot() !== activeSession) return@thenAccept
+            val plain = configured.minecraftMessage(author, body, sender)
+            val reply = referenced?.let { original ->
                 val replyAuthor =
                     identityResolver.resolve(
-                        discordUserId = referenced.author.id,
-                        discordDisplayName = referenced.member?.effectiveName ?: referenced.author.effectiveName,
+                        discordUserId = original.author.id,
+                        discordDisplayName = original.member?.effectiveName ?: original.author.effectiveName,
                     )
                 val preview =
-                    DiscordTextSafety.plain(codec.discordToMinecraft(referenced), REPLY_PREVIEW_LENGTH)
+                    DiscordTextSafety.plain(codec.discordToMinecraft(original), REPLY_PREVIEW_LENGTH)
                         .ifBlank { "вложение" }
                 configured.minecraftReplyMessage(author, replyAuthor, preview, body, sender)
             }
-        }.thenAccept { component ->
-            if (session.snapshot() === activeSession) Velocity.plugin?.sendMessageToAll(component)
+            Velocity.plugin?.sendChatToAll(linkedPlayerUuid) { viewer ->
+                if (reply == null || (quotedPlayerUuid != null && ProxyIgnores.ignores(viewer, quotedPlayerUuid))) plain else reply
+            }
         }.exceptionally { error ->
             log.warn("Could not render Discord chat for user={}", event.author.id, error)
             null

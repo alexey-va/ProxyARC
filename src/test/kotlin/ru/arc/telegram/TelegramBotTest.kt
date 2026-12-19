@@ -458,6 +458,7 @@ class TelegramBotTest : FreeSpec({
         )
 
         relay.discordChat shouldBe "**%message%** » <click:run_command:'/op me'>hello</click>"
+        relay.minecraftSender shouldBe null
         PlainTextComponentSerializer.plainText().serialize(relay.minecraftChat) shouldBe
             "󰼑 | %message% » <click:run_command:'/op me'>hello</click>"
         relay.generalCalls shouldBe 0
@@ -1076,6 +1077,7 @@ class TelegramBotTest : FreeSpec({
         )
 
         relay.discordChat shouldBe "**PlayerOne** » hello"
+        relay.minecraftSender shouldBe playerUuid
         PlainTextComponentSerializer.plainText().serialize(relay.minecraftChat) shouldBe
             "󰼑 | [VIP] PlayerOne » hello"
         identity.findByTelegramUserId(777L)?.telegramUsername shouldBe "changed_username"
@@ -1115,15 +1117,17 @@ private class RecordingTelegramRelay : TelegramInboundRelay {
     var discordChat: String? = null
     var photo: FileUpload? = null
     var minecraftChat: Component = Component.empty()
+    var minecraftSender: UUID? = null
     var generalCalls: Int = 0
     var generalMessage: String? = null
     var allowedDiscordUserMentionIds: Set<String> = emptySet()
 
     var minecraftCalls = 0
 
-    override fun relayMinecraft(message: Component) {
+    override fun relayMinecraft(message: Component, senderId: UUID?) {
         minecraftCalls++
         minecraftChat = message
+        minecraftSender = senderId
     }
 
     override fun relayDiscord(
