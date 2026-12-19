@@ -1,4 +1,4 @@
-config-version = "2.7"
+config-version = "2.9"
 bind = "127.0.0.1:25577"
 motd = "ProxyARC disposable E2E"
 show-max-players = 4
@@ -13,3 +13,6 @@ try = ["lobby"]
 
 [forced-hosts]
 "e2e.local" = ["lobby"]
+
+[metrics]
+enabled = false

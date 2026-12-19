@@ -1,18 +1,20 @@
 # Real Velocity acceptance
 
 The `velocity-e2e` CI job builds the actual ProxyARC distribution, starts
-Velocity 3.4.0 build 563 with a pinned SHA-256, and exercises its loopback HTTP
+Velocity 4.3.1 build 45 with a pinned SHA-256, and exercises its loopback HTTP
 listener against disposable MySQL 8.4. Runtime metadata comes from the official
 [PaperMC downloads service](https://docs.papermc.io/misc/downloads-service/).
+
+Before and after restart, a Minecraft 26.3 STATUS handshake to `e2e.local`
+checks protocol 777, Velocity's advertised version range and the fixture MOTD.
 
 The suite verifies a signed MinecraftRating callback, both durable pending
 reward components (1,000 Vault coins and 3 tokens), eight concurrent replays,
 rejection of an invalid signature, and replay after restarting the disposable
 Velocity process. A native HotMC multipart callback proves that a second source
 produces its own event. Exact SQL counts and component amounts accompany HTTP
-assertions. This does not grant rewards to a Paper player; ArcVotes owns and
-tests that delivery boundary. RTP, chat and Limbo sessions need separate client
-journeys and are not covered by this HTTP suite.
+assertions. ArcVotes owns and tests delivery to Paper players. RTP, chat and
+Limbo sessions require separate client journeys.
 
 Run `./gradlew shadowJar`, then `python3 -u src/test/e2e/run_velocity.py` in the
 CI integration environment with `E2E_MYSQL_CONTAINER` pointing at the configured
