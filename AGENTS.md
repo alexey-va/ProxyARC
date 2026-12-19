@@ -30,6 +30,8 @@ See [`~/RusCrafting/ruscrafting-ops/velocity/AGENTS.md`](https://github.com/alex
 
 ## Dependencies
 
-The public `ru.ruscrafting.arc:*:2.7.93` release is the default dependency path.
+Use the public `ru.ruscrafting.arc` release pinned by `arcCoreVersion` in
+[`build.gradle.kts`](build.gradle.kts). Keep the Velocity `@Plugin` version in
+sync with the project version and check `velocity-plugin.json` in the built JAR.
 Use `-ParcCoreDir=/absolute/path/to/arc-core` only when a task intentionally
 tests coordinated local core changes through explicit composite substitution.

@@ -12,9 +12,9 @@ Requirements: Java 25 and the checked-in Gradle 9.2.1 wrapper.
 ./gradlew copyShadowJar
 ```
 
-The default build resolves immutable `arc-core 2.7.93` artifacts anonymously
-from the public RusCrafting Maven repository. A neighboring core checkout is
-not required.
+The default build resolves the immutable `arc-core` version pinned in
+[`build.gradle.kts`](build.gradle.kts) anonymously from the public RusCrafting
+Maven repository. A neighboring core checkout is optional.
 
 For a focused change, run the relevant unit test explicitly, for example
 `./gradlew test --tests '*ChannelSyncServiceTest' copyShadowJar`. The copied
