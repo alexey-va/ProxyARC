@@ -212,9 +212,7 @@ internal class DiscordIdentityService(
     }
 
     fun findByPlayerUuid(playerUuid: UUID): DiscordIdentityLink? =
-        safely(null) {
-            store.read { state -> state.links.firstOrNull { it.playerUuid == playerUuid.toString() }?.toDomain() }
-        }
+        safely(null) { store.findByPlayerUuid(playerUuid.toString())?.toDomain() }
 
     fun findByDiscordUserId(discordUserId: String): DiscordIdentityLink? =
         safely(null) {
@@ -244,30 +242,20 @@ internal class DiscordIdentityService(
     fun allLinks(): List<DiscordIdentityLink> =
         safely(emptyList()) { store.read { state -> state.links.map { it.toDomain() } } }
 
-    fun stats(): DiscordIdentityStats {
-        val now = clock()
-        return safely(DiscordIdentityStats(false, 0, 0)) {
-            store.read { state ->
-                DiscordIdentityStats(
-                    storageAvailable = true,
-                    linkedAccounts = state.links.size,
-                    pendingChallenges =
-                        state.challenges.count { challenge ->
-                            challenge.expiresAt > now && challenge.completedDiscordUserId == null
-                        },
-                )
-            }
-        }
-    }
+    fun stats(): DiscordIdentityStats =
+        safely(DiscordIdentityStats(false, 0, 0)) { store.stats(clock()) }
 
     fun updatePlayerName(
         playerUuid: UUID,
         playerName: String,
     ): DiscordIdentityLink? {
+        val current = findByPlayerUuid(playerUuid) ?: return null
+        if (current.playerName == playerName) return current
+        val id = playerUuid.toString()
         val now = clock()
         return safely(null) {
             store.mutate { state ->
-                val link = state.links.firstOrNull { it.playerUuid == playerUuid.toString() }
+                val link = state.links.firstOrNull { it.playerUuid == id }
                     ?: return@mutate null
                 if (link.playerName != playerName) {
                     link.playerName = playerName

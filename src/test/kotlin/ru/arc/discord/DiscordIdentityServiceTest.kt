@@ -5,6 +5,7 @@ import io.kotest.core.spec.style.FreeSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldNotContain
 import java.nio.file.Files
+import java.nio.file.attribute.FileTime
 import java.util.UUID
 
 class DiscordIdentityServiceTest : FreeSpec({
@@ -30,6 +31,41 @@ class DiscordIdentityServiceTest : FreeSpec({
                 idGenerator = { "challenge-${codes.size}" },
             )
         return Triple(service, { value -> current = value }, dataPath)
+    }
+
+    "backend connections write only a changed linked name and preserve its audit" {
+        val (service, setNow, path) = fixture()
+        service.updatePlayerName(playerOne, "PlayerOne") shouldBe null
+        Files.exists(path) shouldBe false
+
+        val code = (service.issueLinkChallenge(playerOne, "PlayerOne") as DiscordChallengeIssueResult.Issued).code
+        val linked = (service.completeChallenge(code, discordOne) as DiscordChallengeCompletionResult.Linked).link
+        Files.setLastModifiedTime(path, FileTime.fromMillis(1_000))
+        val stamp = Files.getLastModifiedTime(path)
+        setNow(1_000_123L)
+        service.updatePlayerName(playerOne, "PlayerOne") shouldBe linked
+        service.updatePlayerName(playerTwo, "PlayerTwo") shouldBe null
+        Files.getLastModifiedTime(path) shouldBe stamp
+
+        val renamed = linked.copy(playerName = "NewName", updatedAt = 1_000_123L)
+        service.updatePlayerName(playerOne, "NewName") shouldBe renamed
+        DiscordIdentityStore(path).read { state ->
+            state.links.single().playerName shouldBe renamed.playerName
+            state.links.single().updatedAt shouldBe renamed.updatedAt
+            state.audit.count { it.event == "player-name" } shouldBe 1
+        }
+    }
+
+    "identity metrics count only incomplete unexpired challenges" {
+        val (service, setNow, _) = fixture()
+        service.stats() shouldBe DiscordIdentityStats(true, 0, 0)
+        val code = (service.issueLinkChallenge(playerOne, "PlayerOne") as DiscordChallengeIssueResult.Issued).code
+        service.completeChallenge(code, discordOne)
+        val pending = service.issueLinkChallenge(playerTwo, "PlayerTwo") as DiscordChallengeIssueResult.Issued
+        setNow(pending.expiresAt - 1)
+        service.stats() shouldBe DiscordIdentityStats(true, 1, 1)
+        setNow(pending.expiresAt)
+        service.stats() shouldBe DiscordIdentityStats(true, 1, 0)
     }
 
     "stores only a code digest and completes a unique link" {
@@ -162,6 +198,9 @@ class DiscordIdentityServiceTest : FreeSpec({
         val service = DiscordIdentityService(DiscordIdentityStore(path), verificationConfig(root))
 
         service.isAvailable() shouldBe false
+        service.stats() shouldBe DiscordIdentityStats(false, 0, 0)
+        service.updatePlayerName(playerOne, "PlayerOne") shouldBe null
+        Files.readString(path) shouldBe "{not-json"
         service.issueLinkChallenge(playerOne, "PlayerOne") shouldBe DiscordChallengeIssueResult.Unavailable
     }
 

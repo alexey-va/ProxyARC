@@ -30,6 +30,9 @@ internal object ProxyIgnores : AutoCloseable {
     private var proxy: ProxyServer? = null
     private var scheduler: TaskScheduler? = null
     private var refresh: ScheduledTask? = null
+    private var chatViewers = 0
+    private var tabViewers = 0
+    private var unlistedEntries = 0L
     private var errors = 0L
     private var rejected = 0L
 
@@ -73,12 +76,13 @@ internal object ProxyIgnores : AutoCloseable {
             rejected++
             return
         }
-        val previous = sessions[viewer.uniqueId]?.takeIf { it.player === viewer }
-        val session = previous ?: Session(viewer)
+        val previous = sessions[viewer.uniqueId]
+        if (previous != null) count(previous, -1)
+        val session = previous?.takeIf { it.player === viewer } ?: Session(viewer)
         session.targets = targets
         sessions[viewer.uniqueId] = session
         if (session.needsTab) reconcile(server, session)
-        if (session.idle) sessions.remove(viewer.uniqueId)
+        if (session.idle) sessions.remove(viewer.uniqueId) else count(session, 1)
         updateTimer()
     }
 
@@ -103,7 +107,10 @@ internal object ProxyIgnores : AutoCloseable {
     @Synchronized
     fun onDisconnect(event: DisconnectEvent) {
         val viewer = event.player
-        sessions.computeIfPresent(viewer.uniqueId) { _, session -> session.takeUnless { it.player === viewer } }
+        val session = sessions[viewer.uniqueId] ?: return
+        if (session.player !== viewer) return
+        sessions.remove(viewer.uniqueId)
+        count(session, -1)
         updateTimer()
     }
 
@@ -111,15 +118,29 @@ internal object ProxyIgnores : AutoCloseable {
     private fun refreshTab() {
         val server = proxy ?: return
         sessions.entries.removeIf { (id, session) ->
-            if (!session.player.isActive || server.getPlayer(id).orElse(null) !== session.player) return@removeIf true
-            if (session.needsTab) reconcile(server, session)
+            if (!session.player.isActive || server.getPlayer(id).orElse(null) !== session.player) {
+                count(session, -1)
+                return@removeIf true
+            }
+            if (session.needsTab) {
+                val before = session.unlisted.size
+                reconcile(server, session)
+                unlistedEntries += session.unlisted.size - before
+            }
             session.idle
         }
         updateTimer()
     }
 
+    // All session changes run under this object's lock. Timer decisions and diagnostics never rescan viewers.
+    private fun count(session: Session, delta: Int) {
+        if (session.targets.chat.isNotEmpty()) chatViewers += delta
+        if (session.targets.tab.isNotEmpty()) tabViewers += delta
+        unlistedEntries += delta.toLong() * session.unlisted.size
+    }
+
     private fun updateTimer() {
-        if (sessions.values.none { it.needsTab }) {
+        if (tabViewers == 0 && unlistedEntries == 0L) {
             refresh?.cancel()
             refresh = null
         } else if (refresh == null) {
@@ -166,8 +187,7 @@ internal object ProxyIgnores : AutoCloseable {
 
     @Synchronized
     fun diagnostics() = "ignore active=${proxy != null} viewers=${sessions.size} " +
-        "chat=${sessions.values.count { it.targets.chat.isNotEmpty() }} tab=${sessions.values.count { it.targets.tab.isNotEmpty() }} " +
-        "unlisted=${sessions.values.sumOf { it.unlisted.size }} rejected=$rejected errors=$errors"
+        "chat=$chatViewers tab=$tabViewers unlisted=$unlistedEntries rejected=$rejected errors=$errors"
 
     @Synchronized
     override fun close() {
@@ -181,6 +201,9 @@ internal object ProxyIgnores : AutoCloseable {
             }
         }
         sessions.clear()
+        chatViewers = 0
+        tabViewers = 0
+        unlistedEntries = 0L
         updateTimer()
     }
 }

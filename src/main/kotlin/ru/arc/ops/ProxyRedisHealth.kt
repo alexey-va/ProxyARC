@@ -34,6 +34,13 @@ internal class ProxyRedisHealth(
         "redis_publish_fresh" to (lastPublish?.let { clock() - it in 0..FRESHNESS_NANOS } == true),
     )
 
+    @Synchronized
+    fun diagnostics(connected: Boolean, subscribed: Boolean): String {
+        val checks = dependencies(connected, subscribed)
+        return "redis=$connected subscription=$subscribed operationsOk=${checks["redis_operations"]} " +
+            "publishFresh=${checks["redis_publish_fresh"]} failedOperation=${failures.firstOrNull()?.metricTag ?: "none"}"
+    }
+
     companion object {
         // ProxyTasks publishes presence every second; tolerate brief scheduler delays, never indefinite silence.
         private const val FRESHNESS_NANOS = 45_000_000_000L
@@ -62,6 +69,12 @@ internal object ProxyRedisHealthBinding {
     }
 
     fun clear() { current = null }
+
+    fun diagnostics(manager: RedisManager?): String {
+        if (manager == null) return "redis=not_loaded"
+        val health = current?.takeIf { it.first === manager }?.second ?: return "redis=unobserved"
+        return health.diagnostics(manager.isConnected(), manager.isSubscriptionActive())
+    }
 
     fun dependencies(manager: RedisManager?): Map<String, Boolean> {
         val binding = current

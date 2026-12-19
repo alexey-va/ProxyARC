@@ -98,6 +98,12 @@ file, forces it to storage, and atomically replaces the old snapshot where the
 filesystem supports it. Link state, pending challenges, rate windows, and a
 bounded audit trail commit together.
 
+On a backend switch, a missing link or an unchanged name skips the identity
+file write. Linked players still go through role reconciliation. A rename
+rechecks the current link and commits the new name and audit together.
+Identity metrics read the link count and count open, unexpired challenges
+under the store lock without copying the audit log or rate windows.
+
 Integration-owned state is separately stored in
 `plugins/proxyarc/data/discord-integration.json` with the same atomic replace,
 owner-only permission, schema validation, corruption fail-closed behavior and
@@ -141,8 +147,9 @@ bound LuckPerms EventBus API; the periodic pass remains the recovery fallback.
 
 ## Administration and diagnostics
 
-All administrative identity operations require `arc.admin`. A target is an
-exact stored Minecraft name, UUID, or Discord snowflake:
+Administrative identity operations accept the local Velocity console or a
+sender with `arc.admin`. The following commands accept an exact stored
+Minecraft name, UUID, or Discord snowflake.
 
 ```text
 /proxyarc discord status <account>

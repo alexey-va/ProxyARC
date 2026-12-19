@@ -31,6 +31,22 @@ internal class DiscordIdentityStore(
 
     fun failureClass(): String? = loadFailure?.javaClass?.simpleName
 
+    fun findByPlayerUuid(id: String): StoredDiscordIdentityLink? =
+        lock.withLock {
+            ensureAvailable()
+            state.links.firstOrNull { it.playerUuid == id }?.copy()
+        }
+
+    fun stats(now: Long): DiscordIdentityStats =
+        lock.withLock {
+            ensureAvailable()
+            DiscordIdentityStats(
+                storageAvailable = true,
+                linkedAccounts = state.links.size,
+                pendingChallenges = state.challenges.count { it.expiresAt > now && it.completedDiscordUserId == null },
+            )
+        }
+
     fun <T> read(block: (DiscordIdentityState) -> T): T =
         lock.withLock {
             ensureAvailable()

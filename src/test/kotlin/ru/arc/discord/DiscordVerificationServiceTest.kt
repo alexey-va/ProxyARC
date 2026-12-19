@@ -49,6 +49,16 @@ class DiscordVerificationServiceTest : FreeSpec({
         fixture.roles.events shouldBe listOf("reconcile:$oldDiscord")
     }
 
+    "a backend switch still reconciles roles for an unchanged linked name" {
+        val fixture = fixture()
+        val code = (fixture.service.issueLinkChallenge(player, "PlayerOne") as DiscordChallengeIssueResult.Issued).code
+        fixture.service.completeFromDiscord(code, oldDiscord).join()
+        fixture.roles.events.clear()
+        fixture.service.reconcilePlayer(player, "PlayerOne").join()
+        fixture.service.reconcilePlayer(UUID.randomUUID(), "PlayerTwo").join()
+        fixture.roles.events shouldBe listOf("reconcile:$oldDiscord")
+    }
+
     "repeating the same completed code is idempotent" {
         val fixture = fixture()
         val code =

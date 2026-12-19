@@ -114,6 +114,11 @@ class PlayerListAnnouncerTest : FreeSpec({
         (pair.paperPayload() === initial) shouldBe true
         pair.primary.serverForUsername("Remote") shouldBe "survival"
         pair.advance(1)
+        val before = pair.redis.getPublishedMessages().size
+        repeat(2) {
+            pair.primary.diagnostics() shouldBe "rosterLocal=1 remoteCached=1 secondaryFrame=expired frameAgeMs=$TTL_MS"
+        }
+        pair.redis.getPublishedMessages().size shouldBe before
         val expired = JsonParser.parseString(pair.paperPayload()).asJsonArray
         expired.single().asJsonObject["username"].asString shouldBe "Local"
         pair.primary.serverForUsername("Remote") shouldBe null

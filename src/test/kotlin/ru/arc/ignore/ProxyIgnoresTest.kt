@@ -1,10 +1,7 @@
 package ru.arc.ignore
 
-import com.velocitypowered.api.command.CommandSource
-import com.velocitypowered.api.command.SimpleCommand
 import com.velocitypowered.api.event.connection.DisconnectEvent
 import com.velocitypowered.api.event.connection.PluginMessageEvent
-import com.velocitypowered.api.plugin.Plugin
 import com.velocitypowered.api.proxy.Player
 import com.velocitypowered.api.proxy.ProxyServer
 import com.velocitypowered.api.proxy.ServerConnection
@@ -22,8 +19,6 @@ import io.mockk.mockk
 import io.mockk.verify
 import net.kyori.adventure.text.Component
 import ru.arc.core.TestTaskScheduler
-import ru.arc.util.TextUtils
-import ru.arc.velocity.ProxyARCCommand
 import ru.arc.velocity.Velocity
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
@@ -114,14 +109,17 @@ class ProxyIgnoresTest : StringSpec({
             val entry = f.add(f.authorId)
             f.send(f.authorId to 2)
             entry.isListed shouldBe false
+            ProxyIgnores.diagnostics() shouldContain "viewers=1 chat=0 tab=1 unlisted=1 "
             ProxyIgnores.ignores(f.viewer, f.authorId) shouldBe false
             f.send(f.authorId to 3)
             ProxyIgnores.ignores(f.viewer, f.authorId) shouldBe true
             f.clock.tick(15)
+            ProxyIgnores.diagnostics() shouldContain "viewers=1 chat=1 tab=1 unlisted=1 "
             verify(exactly = 1) { entry.setListed(false) }
             f.clock.timerCount() shouldBe 1
             f.send(f.authorId to 1)
             entry.isListed shouldBe true
+            ProxyIgnores.diagnostics() shouldContain "viewers=1 chat=1 tab=0 unlisted=0 "
             ProxyIgnores.ignores(f.viewer, f.authorId) shouldBe true
             f.clock.timerCount() shouldBe 0
         }
@@ -214,9 +212,11 @@ class ProxyIgnoresTest : StringSpec({
             f.send(f.authorId to 1)
             ProxyIgnores.ignores(f.viewer, f.authorId) shouldBe true
             ProxyIgnores.diagnostics() shouldContain "errors=1"
+            ProxyIgnores.diagnostics() shouldContain "tab=0 unlisted=1 "
             f.clock.timerCount() shouldBe 1
             f.clock.tick(5)
             entry.isListed shouldBe true
+            ProxyIgnores.diagnostics() shouldContain "tab=0 unlisted=0 "
             f.clock.timerCount() shouldBe 0
         }
     }
@@ -227,6 +227,7 @@ class ProxyIgnoresTest : StringSpec({
             f.send(f.authorId to 3)
             f.online.remove(f.viewer.uniqueId)
             f.clock.tick(5)
+            ProxyIgnores.diagnostics() shouldContain "viewers=0 chat=0 tab=0 unlisted=0 "
             ProxyIgnores.ignores(f.viewer, f.authorId) shouldBe false
             f.clock.timerCount() shouldBe 0
             verify(exactly = 0) { entry.setListed(true) }
@@ -244,37 +245,31 @@ class ProxyIgnoresTest : StringSpec({
             f.send(f.authorId to 3)
             f.event(frame(), source = old, target = previous)
             f.quit(previous)
+            ProxyIgnores.diagnostics() shouldContain "viewers=1 chat=1 tab=1 unlisted=0 "
             ProxyIgnores.ignores(f.viewer, f.authorId) shouldBe true
             f.quit(f.viewer)
+            ProxyIgnores.diagnostics() shouldContain "viewers=0 chat=0 tab=0 unlisted=0 "
             ProxyIgnores.ignores(f.viewer, f.authorId) shouldBe false
             f.clock.timerCount() shouldBe 0
         }
     }
 
-    "debug reports the running version and aggregate state only to administrators" {
+    "removing a viewer keeps the refresh alive for the remaining hidden profiles" {
         Fixture().use { f ->
             f.add(f.authorId)
             f.send(f.authorId to 3)
-            val command = ProxyARCCommand()
-            val source = mockk<CommandSource>(relaxed = true)
-            val call = mockk<SimpleCommand.Invocation>()
-            every { call.source() } returns source
-            every { call.arguments() } returns arrayOf("debug")
-            every { source.hasPermission("arc.admin") } returns false
-            command.hasPermission(call) shouldBe false
-            command.suggest(call) shouldBe emptyList()
-            command.execute(call)
-            verify(exactly = 0) { source.sendMessage(match<Component> { "ignore active=" in TextUtils.plain(it) }) }
-            every { source.hasPermission("arc.admin") } returns true
-            command.hasPermission(call) shouldBe true
-            command.suggest(call) shouldBe listOf("debug")
-            command.execute(call)
-            val version = Velocity::class.java.getAnnotation(Plugin::class.java).version
-            verify(exactly = 1) {
-                source.sendMessage(match<Component> {
-                    TextUtils.plain(it) == "ProxyARC=$version · ignore active=true viewers=1 chat=1 tab=1 unlisted=1 rejected=0 errors=0"
-                })
-            }
+            val first = f.viewer
+            f.viewer = f.player()
+            f.connect("spawn")
+            f.add(first.uniqueId)
+            f.send(first.uniqueId to 2)
+            ProxyIgnores.diagnostics() shouldContain "viewers=2 chat=1 tab=2 unlisted=2 "
+            f.quit(first)
+            ProxyIgnores.diagnostics() shouldContain "viewers=1 chat=0 tab=1 unlisted=1 "
+            f.clock.timerCount() shouldBe 1
+            f.send()
+            f.clock.timerCount() shouldBe 0
+            ProxyIgnores.diagnostics() shouldContain "viewers=0 chat=0 tab=0 unlisted=0 "
         }
     }
 })

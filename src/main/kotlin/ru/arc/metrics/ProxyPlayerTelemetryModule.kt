@@ -47,10 +47,12 @@ object ProxyPlayerTelemetryModule : PluginModule {
         } }
     }
 
-    fun health(): Map<String, Any?> = mapOf("storage" to store?.health()?.asMap(), "sessionScope" to "proxy_connection")
+    internal fun storageHealth() = store?.health()
+
+    fun health(): Map<String, Any?> = mapOf("storage" to storageHealth()?.asMap(), "sessionScope" to "proxy_connection")
 
     fun metricSnapshot(): List<ru.arc.metrics.core.MetricPoint> {
-        val health = store?.health()
+        val health = storageHealth()
         fun point(suffix: String, help: String, value: Number) =
             ru.arc.metrics.core.MetricPoint("arc_player_telemetry_$suffix", help, value.toDouble())
         return listOf(

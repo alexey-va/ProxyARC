@@ -2,6 +2,7 @@ package ru.arc.discord
 
 import com.velocitypowered.api.command.CommandSource
 import ru.arc.velocity.Velocity
+import ru.arc.velocity.isProxyConsole
 import java.util.concurrent.CompletableFuture
 
 internal sealed interface DiscordIdentityLookupResult {
@@ -41,7 +42,7 @@ internal class DiscordVerificationAdminCommand(
         args: List<String>,
     ) {
         val messages = messagesProvider()
-        if (!source.hasPermission(PERMISSION)) {
+        if (!source.isProxyConsole() && !source.hasPermission(PERMISSION)) {
             Velocity.sendMessageTo(source, messages.minecraft("admin-no-permission"))
             return
         }

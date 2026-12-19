@@ -112,6 +112,20 @@ class PlayerListAnnouncer @JvmOverloads constructor(
     fun serverForUsername(username: String): String? =
         snapshot().firstOrNull { it.username.equals(username, ignoreCase = true) }?.server
 
+    /** Observe the last frame without expiring, merging or publishing the roster. */
+    @Synchronized
+    internal fun diagnostics(): String {
+        val age = if (lastReceivedStamp == 0L) null else nanoTime() - receivedAtNanos
+        val state = when {
+            secondary -> "publisher"
+            age == null -> "unseen"
+            age >= TTL_NANOS -> "expired"
+            else -> "fresh"
+        }
+        return "rosterLocal=${local.size} remoteCached=${remote.size} secondaryFrame=$state " +
+            "frameAgeMs=${age?.let(TimeUnit.NANOSECONDS::toMillis) ?: "unknown"}"
+    }
+
     override fun close() {
         val terminal = synchronized(this) {
             if (closed) return

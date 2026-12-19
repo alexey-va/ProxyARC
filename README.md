@@ -25,6 +25,21 @@ use `./gradlew copyShadowJar -ParcCoreDir=/absolute/path/to/arc-core`.
 
 The production artifact is `ztarget/ProxyARC.jar`.
 
+## Proxy administration
+
+`/proxyarc` and `/proxyarc admin` show the local player count, Redis connection,
+restart state and up to three relevant actions. These summaries accept the
+local Velocity console or an active player with `arc.admin`. Existing management
+actions retain their previous permissions. The Discord [account commands](docs/discord-identity.md#administration-and-diagnostics)
+retain their confirmation and identity checks.
+
+Only Velocity's own console can run or discover `/proxyarc debug`. Its read-only
+report shows the running build, ingress role, restart state, roster freshness,
+ignore counters, Redis and Discord health, Telegram readiness, portal requests
+in flight and telemetry backlog. Redis publication freshness covers 45 seconds
+and Discord REST freshness covers 90 seconds. A missing sample is stale.
+The report uses existing local state and never sends test traffic.
+
 ## Vote callback ingress
 
 `modules/votes.yml` owns a separate loopback-only HTTP listener for four exact

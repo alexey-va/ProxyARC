@@ -2,12 +2,21 @@ package ru.arc.velocity
 
 import com.velocitypowered.api.command.CommandSource
 import com.velocitypowered.api.command.SimpleCommand
+import com.velocitypowered.api.plugin.Plugin
+import com.velocitypowered.api.proxy.ConsoleCommandSource
+import com.velocitypowered.api.proxy.Player
+import net.kyori.adventure.text.Component
 import ru.arc.Utils
-import ru.arc.ignore.ProxyIgnores
 import ru.arc.core.modules.ProxyArcReload
 import ru.arc.discord.DiscordVerificationAdminCommand
+import ru.arc.ignore.ProxyIgnores
+import ru.arc.metrics.ProxyPlayerTelemetryModule
+import ru.arc.ops.ProxyRedisHealthBinding
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
+
+internal fun CommandSource.isProxyConsole(): Boolean =
+    this is ConsoleCommandSource && this === Velocity.proxyServer?.consoleCommandSource
 
 class ProxyARCCommand : SimpleCommand {
     private val discordAdmin = DiscordVerificationAdminCommand()
@@ -15,31 +24,18 @@ class ProxyARCCommand : SimpleCommand {
     override fun execute(invocation: SimpleCommand.Invocation) {
         val commandSource = invocation.source()
         val args = invocation.arguments()
-        if (!commandSource.hasPermission("arc.admin")) {
-            Velocity.sendMessageTo(commandSource, Utils.mm("У вас нет разрешения на использование этой команды"))
+        val action = args.firstOrNull()
+        if (!allowed(commandSource, action)) {
+            Velocity.sendMessageTo(commandSource, Utils.mm("<red>Недостаточно прав."))
             return
         }
-        if (args.isEmpty()) {
-            Velocity.sendMessageTo(
-                commandSource,
-                Utils.mm(
-                    "<green>ProxyARC\n" +
-                        "<gray>/proxyarc debug — состояние игнора и списка игроков\n" +
-                        "<gray>/proxyarc reload — конфиги и безопасные модули\n" +
-                        "<gray>/proxyarc restart [-delay 30s] — countdown и graceful restart\n" +
-                        "<gray>/proxyarc restart cancel — отменить countdown\n" +
-                        "<gray>/proxyarc cleardiscord <channelId> start|stop",
-                ),
-            )
-            discordAdmin.execute(commandSource, emptyList())
+        if (action == null || action.equals("admin", true) || action.equals("help", true)) {
+            Velocity.sendMessageTo(commandSource, adminSummary(commandSource.isProxyConsole()))
             return
         }
         when {
-            args[0].equals("debug", ignoreCase = true) -> {
-                val version = Velocity::class.java.getAnnotation(com.velocitypowered.api.plugin.Plugin::class.java).version
-                Velocity.sendMessageTo(commandSource, net.kyori.adventure.text.Component.text("ProxyARC=$version · ${ProxyIgnores.diagnostics()}"))
-            }
-            args[0].equals("reload", ignoreCase = true) -> {
+            action.equals("debug", true) -> Velocity.sendMessageTo(commandSource, debugSnapshot())
+            action.equals("reload", ignoreCase = true) -> {
                 val result = ProxyArcReload.reloadSupported()
                 val reloaded = result.reloaded.joinToString(", ")
                 val failed = result.failed.joinToString(", ")
@@ -56,9 +52,9 @@ class ProxyARCCommand : SimpleCommand {
                     Utils.mm(message),
                 )
             }
-            args[0].equals("restart", ignoreCase = true) -> handleRestart(commandSource, args)
-            args[0].equals("discord", ignoreCase = true) -> discordAdmin.execute(commandSource, args.drop(1))
-            args[0].equals("cleardiscord", ignoreCase = true) -> {
+            action.equals("restart", ignoreCase = true) -> handleRestart(commandSource, args)
+            action.equals("discord", ignoreCase = true) -> discordAdmin.execute(commandSource, args.drop(1))
+            action.equals("cleardiscord", ignoreCase = true) -> {
                 if (args.size != 3) {
                     Velocity.sendMessageTo(commandSource, Utils.mm("Usage: /proxyarc cleardiscord <channelId> start/stop"))
                     return
@@ -75,9 +71,70 @@ class ProxyARCCommand : SimpleCommand {
                         Velocity.sendMessageTo(commandSource, Utils.mm("Usage: /proxyarc cleardiscord <channelId> start/stop"))
                 }
             }
-            else -> Velocity.sendMessageTo(commandSource, Utils.mm("Unknown command!"))
+            else -> Velocity.sendMessageTo(commandSource, Utils.mm("<gray>Список команд — <#92bed8>/proxyarc admin"))
         }
     }
+
+    private fun adminSummary(console: Boolean): Component {
+        val restart = Velocity.proxyRestartService
+        val pending = restart?.pendingPlan()
+        val restartStatus = when {
+            restart == null -> "недоступен"
+            pending != null -> "идёт отсчёт"
+            else -> "не назначен"
+        }
+        val redis = Velocity.redisManager
+        val redisStatus = when {
+            redis == null -> "не запущен"
+            !redis.isConnected() -> "не подключён"
+            !redis.isSubscriptionActive() -> "без подписки"
+            else -> "подключён"
+        }
+        return Utils.mm(buildString {
+            append("<#92bed8>ProxyARC <gray>· Игроков на прокси <white>${Velocity.proxyServer?.playerCount ?: "—"}")
+            append("\n<gray>Redis <white>$redisStatus <gray>· Перезапуск <white>$restartStatus")
+            append("\n  <#92bed8>/proxyarc reload <gray>— обновить настройки")
+            if (pending != null) append("\n  <#92bed8>/proxyarc restart cancel <gray>— отменить отсчёт")
+            else if (restart != null) append("\n  <#92bed8>/proxyarc restart -delay 30s <gray>— перезапуск")
+            append("\n  <#92bed8>/proxyarc discord status [ник] <gray>— привязка")
+            if (console) append("\n  <#92bed8>/proxyarc debug <gray>— диагностика")
+        })
+    }
+
+    private fun debugSnapshot(): Component = Component.text(buildString {
+        val version = Velocity::class.java.getAnnotation(Plugin::class.java).version
+        val restart = Velocity.proxyRestartService
+        val pending = restart?.pendingPlan()
+        appendLine("ProxyARC=$version role=${IngressRole.role} online=${Velocity.proxyServer?.playerCount ?: "unknown"} " +
+            "shuttingDown=${Velocity.isShuttingDown.get()}")
+        appendLine(when {
+            restart == null -> "restart=unavailable"
+            pending == null -> "restart=idle"
+            else -> "restart=pending scheduledDelaySeconds=${pending.delay.seconds}"
+        })
+        appendLine(Velocity.playerListAnnouncer?.diagnostics() ?: "roster=unavailable")
+        appendLine(ProxyIgnores.diagnostics())
+        appendLine(ProxyRedisHealthBinding.diagnostics(Velocity.redisManager))
+        if (IngressRole.secondary) {
+            appendLine("integrations=primary_only")
+        } else {
+            val discord = Velocity.discordBot?.healthDependencies()
+            appendLine(when {
+                discord == null -> "discord=not_loaded"
+                discord.isEmpty() -> "discord=disabled"
+                else -> "discordGateway=${discord["discord_gateway"]} restOk=${discord["discord_rest"]} " +
+                    "restFresh=${discord["discord_rest_fresh"]}"
+            })
+            appendLine("telegramReady=${Velocity.telegramBot?.isReady() ?: "not_loaded"} " +
+                "portalInFlight=${Velocity.portalBridge?.inFlightCount() ?: "not_loaded"}")
+        }
+        val health = ProxyPlayerTelemetryModule.storageHealth()
+        if (health == null) append("telemetry=not_loaded")
+        else append("telemetryStarted=${health.started} accepting=${health.accepting} sqlReady=${health.sqlReady} " +
+            "saturated=${health.saturated} queued=${health.queuedEvents} durable=${health.durableEvents} " +
+            "retries=${health.retriesSinceStart} dropped=${health.droppedEventsSinceStart} " +
+            "corrupt=${health.corruptRecords} coverageGap=${health.coverageGapFrom != null}")
+    })
 
     private fun handleRestart(
         source: CommandSource,
@@ -133,16 +190,18 @@ class ProxyARCCommand : SimpleCommand {
     }
 
     override fun suggest(invocation: SimpleCommand.Invocation): List<String> {
-        if (!invocation.source().hasPermission("arc.admin")) {
-            return emptyList()
-        }
         val args = invocation.arguments()
+        if (!allowed(invocation.source(), args.firstOrNull())) return emptyList()
         // Velocity: tab on first arg often passes args.size 0 until a char is typed
-        if (args.isEmpty() || (args.size == 1 && args[0].isEmpty())) {
-            return ROOT_SUGGESTIONS
-        }
-        if (args.size == 1) {
-            return ROOT_SUGGESTIONS.filter { it.startsWith(args[0], ignoreCase = true) }
+        if (args.size <= 1) {
+            val source = invocation.source()
+            val roots = when {
+                source.isProxyConsole() -> CONSOLE_SUGGESTIONS
+                source is Player && source.isActive -> ROOT_SUGGESTIONS
+                else -> emptyList()
+            }
+            val prefix = args.firstOrNull().orEmpty()
+            return if (prefix.isEmpty()) roots else roots.filter { it.startsWith(prefix, ignoreCase = true) }
         }
         if (args[0].equals("restart", ignoreCase = true)) {
             return when (args.size) {
@@ -166,11 +225,22 @@ class ProxyARCCommand : SimpleCommand {
         CompletableFuture.completedFuture(suggest(invocation))
 
     override fun hasPermission(invocation: SimpleCommand.Invocation): Boolean =
-        invocation.source().hasPermission("arc.admin")
+        allowed(invocation.source(), invocation.arguments().firstOrNull())
+
+    private fun allowed(source: CommandSource, action: String?): Boolean {
+        if (source.isProxyConsole()) return true
+        if (action.equals("debug", true)) return false
+        // Explicit legacy management actions retain their staff-bridge permission checks.
+        if (action.isNullOrEmpty() || action.equals("admin", true) || action.equals("help", true)) {
+            if (source !is Player || !source.isActive) return false
+        }
+        return source.hasPermission(DiscordVerificationAdminCommand.PERMISSION)
+    }
 
     companion object {
         private const val DEFAULT_RESTART_DELAY_SECONDS = 30L
-        private val ROOT_SUGGESTIONS = listOf("debug", "reload", "restart", "discord", "cleardiscord")
+        private val ROOT_SUGGESTIONS = listOf("admin", "reload", "restart", "discord", "cleardiscord")
+        private val CONSOLE_SUGGESTIONS = ROOT_SUGGESTIONS + "debug"
         private val RESTART_DELAYS = listOf("10s", "30s", "1m", "3m", "5m")
     }
 }
