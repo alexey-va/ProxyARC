@@ -48,7 +48,7 @@ def sql(statement):
     ], text=True, timeout=15).strip()
 
 
-def assert_pending_events(count):
+def assert_pending_events(count, original=None):
     actual = sql("SELECT COUNT(*), SUM(reward_state = 'PENDING') FROM arc_votes_events")
     assert actual == f"{count}\t{count}", actual
     components = sql(
@@ -61,6 +61,10 @@ def assert_pending_events(count):
         f"standard\tvault\t\t{1000 * count}.00\t{count}"
     )
     assert components == expected, (components, expected)
+    events = sql("SELECT HEX(event_uuid), received_at FROM arc_votes_events ORDER BY event_uuid").splitlines()
+    if original is not None:
+        assert original in events, "The original vote was lost or replaced"
+    return events[0]
 
 
 def await_telemetry(previous=0):
@@ -73,13 +77,17 @@ def await_telemetry(previous=0):
                 server, seen, dropped = node.split("\t")
                 assert server == "velocity-e2e" and dropped == "0", node
                 if int(seen) > previous:
-                    # STATUS never joins a player. Neither table should contain a player event.
-                    assert sql("SELECT (SELECT COUNT(*) FROM arc_player_events) + "
-                               "(SELECT COUNT(*) FROM arc_player_events_v2)") == "0"
-                    print("PASS one telemetry node and no player events after STATUS", flush=True)
-                    return int(seen)
+                    return
         time.sleep(0.5)
     raise AssertionError("PlayerTelemetry did not register a fresh proxy heartbeat in the fixture database")
+
+
+def after_telemetry_shutdown():
+    # Wait for graceful shutdown and its last flush before sampling either value.
+    assert sql("SELECT (SELECT COUNT(*) FROM arc_player_events) + "
+               "(SELECT COUNT(*) FROM arc_player_events_v2)") == "0"
+    print("PASS one telemetry node and no player events after STATUS and shutdown", flush=True)
+    return int(sql("SELECT last_seen_at_ms FROM arc_player_event_nodes_v2"))
 
 
 def encode_varint(value):
@@ -183,7 +191,7 @@ def running_velocity(directory, environment, phase, *, require_callback=True):
                 time.sleep(0.2)
             else:
                 raise AssertionError(f"Velocity not ready: {log_path}\n{log_path.read_text()[-12000:]}")
-            yield
+            yield process
         finally:
             if process.poll() is None:
                 try:
@@ -224,23 +232,25 @@ def main():
     signature = hashlib.sha1((nickname + timestamp + SECRET).encode()).hexdigest()
     form = urlencode({"username": nickname, "timestamp": timestamp, "signature": signature}).encode()
     with running_velocity(directory, environment, "first"):
-        heartbeat = await_telemetry()
+        await_telemetry()
         assert request("/callbacks/minecraft-rating", form) == (200, "ok")
-        assert_pending_events(1)
+        original = assert_pending_events(1)
         print("PASS real Velocity records signed callback and both pending currency components", flush=True)
         with ThreadPoolExecutor(max_workers=8) as workers:
             results = list(workers.map(lambda _: request("/callbacks/minecraft-rating", form), range(8)))
         assert results == [(200, "ok")] * 8, results
-        assert_pending_events(1)
+        assert_pending_events(1, original)
         bad_form = urlencode({"username": nickname, "timestamp": timestamp, "signature": "0" * 40}).encode()
         assert request("/callbacks/minecraft-rating", bad_form) == (403, "invalid_signature")
-        assert_pending_events(1)
+        assert_pending_events(1, original)
         print("PASS concurrent replay and invalid signature preserve one durable event", flush=True)
 
+    heartbeat = after_telemetry_shutdown()
     with running_velocity(directory, environment, "restarted"):
         await_telemetry(heartbeat)
+        assert_pending_events(1, original)  # Check persistence before a replay could recreate the event.
         assert request("/callbacks/minecraft-rating", form) == (200, "ok")
-        assert_pending_events(1)
+        assert_pending_events(1, original)
         boundary = "ProxyArcE2EBoundary"
         fields = {"nick": nickname, "time": timestamp, "sign": signature}
         multipart = ("".join(
@@ -248,8 +258,9 @@ def main():
             for key, value in fields.items()
         ) + f"--{boundary}--\r\n").encode()
         assert request("/callbacks/hotmc", multipart, f"multipart/form-data; boundary={boundary}") == (200, "ok")
-        assert_pending_events(2)
+        assert_pending_events(2, original)
         print("PASS process restart preserves deduplication and HotMC records a separate source", flush=True)
+    after_telemetry_shutdown()
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 import argparse
 from pathlib import Path
 import shutil
+import time
 
 from run_velocity import download_jar, java_environment, prepare_velocity, running_velocity
 
@@ -27,8 +28,21 @@ def main():
     config = plugins / plugin / "config.yml"
     marker = 'prefix: "Disposable 26.3"'
     for phase in ("first", "restarted"):
-        with running_velocity(directory, java_environment(), phase, require_callback=False):
+        log_path = directory / f"velocity-{phase}.log"
+        with running_velocity(directory, java_environment(), phase, require_callback=False) as process:
             assert config.stat().st_size > 0, f"{plugin} did not initialize"
+            process.stdin.write(f"{plugin} reload\n")
+            process.stdin.flush()
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline and process.poll() is None:
+                log = log_path.read_text(errors="replace")
+                if "Reloaded successfully!" in log:
+                    break
+                time.sleep(0.2)
+            else:
+                raise AssertionError(f"{plugin} did not handle its reload command: {log_path}")
+            if phase == "restarted":
+                assert "Disposable 26.3" in log, "The command ignored the saved prefix"
         # Collections can change order on save. A custom setting must survive a real reload.
         lines = config.read_text().splitlines()
         if phase == "first":
@@ -38,7 +52,6 @@ def main():
             config.write_text("\n".join(lines) + "\n")
         else:
             assert marker in lines, f"{plugin} discarded the custom prefix after restart"
-        log = (directory / f"velocity-{phase}.log").read_text(errors="replace")
         assert "[limboapi]: Loaded!" in log and log.count(f"Loaded plugin {plugin} ") == 1, log[-12000:]
         if plugin == "limboauth":
             assert (plugins / plugin / "limboauth-v2.mv.db").stat().st_size > 0

@@ -14,7 +14,8 @@ errors and abnormal shutdowns fail the run.
 The suite verifies a signed MinecraftRating callback, both durable pending
 reward components (1,000 Vault coins and 3 tokens), eight concurrent replays,
 rejection of an invalid signature, and replay after restarting the disposable
-Velocity process. A native HotMC multipart callback proves that a second source
+Velocity process. The original vote ID, receipt time and components must already
+exist before the replay. A native HotMC multipart callback proves that a second source
 produces its own event. Exact SQL counts and component amounts accompany HTTP
 assertions. ArcVotes owns and tests delivery to Paper players. RTP, chat and
 Limbo sessions require separate client journeys.
@@ -31,6 +32,6 @@ production configs and environment files are never copied. Logs stay under
 The shared `.github/actions/limbo-velocity` action runs from a LimboAuth or
 LimboFilter checkout after its shadow JAR is built. It pins LimboAPI 1.2.0,
 uses the same Velocity build and STATUS checks, and verifies that the plugin
-keeps a custom prefix across restart. LimboAuth must also initialize its local
+uses a custom prefix in its reload response after restart. LimboAuth must also initialize its local
 H2 database. This checks plugin startup and the server list, without logging
 a player in. Only the two proxy logs should be archived from this directory.
