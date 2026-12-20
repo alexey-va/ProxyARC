@@ -1,0 +1,9 @@
+enabled: true
+mysql:
+  enabled: true
+  host: 127.0.0.1
+  port: 33316
+  database: proxyarc_e2e
+  username: proxyarc_e2e
+  password-env: PROXYARC_E2E_MYSQL_PASSWORD
+  ssl-mode: DISABLED

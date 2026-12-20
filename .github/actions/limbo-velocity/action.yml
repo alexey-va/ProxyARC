@@ -1,0 +1,13 @@
+name: Limbo on Velocity 4.3.1
+description: Check a packaged Limbo plugin on Minecraft 26.3 before and after a proxy restart.
+inputs:
+  plugin:
+    description: limboauth or limbofilter
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PLUGIN: ${{ inputs.plugin }}
+      run: python3 -Bu "$GITHUB_ACTION_PATH/../../../src/test/e2e/run_limbo.py" "$PLUGIN"

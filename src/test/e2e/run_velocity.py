@@ -63,6 +63,25 @@ def assert_pending_events(count):
     assert components == expected, (components, expected)
 
 
+def await_telemetry(previous=0):
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if sql("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() "
+               "AND table_name = 'arc_player_event_nodes_v2'") == "1":
+            node = sql("SELECT server, last_seen_at_ms, known_drops FROM arc_player_event_nodes_v2")
+            if node:
+                server, seen, dropped = node.split("\t")
+                assert server == "velocity-e2e" and dropped == "0", node
+                if int(seen) > previous:
+                    # STATUS never joins a player. Neither table should contain a player event.
+                    assert sql("SELECT (SELECT COUNT(*) FROM arc_player_events) + "
+                               "(SELECT COUNT(*) FROM arc_player_events_v2)") == "0"
+                    print("PASS one telemetry node and no player events after STATUS", flush=True)
+                    return int(seen)
+        time.sleep(0.5)
+    raise AssertionError("PlayerTelemetry did not register a fresh proxy heartbeat in the fixture database")
+
+
 def encode_varint(value):
     encoded = bytearray()
     while value >= 128:
@@ -110,12 +129,45 @@ def assert_minecraft_status(phase):
     print(f"PASS Minecraft 26.3 STATUS ({phase}): {version['name']}, protocol {version['protocol']}", flush=True)
 
 
+def download_jar(url, sha256, target):
+    subprocess.run([
+        "curl", "--fail", "--silent", "--show-error", "--location", "--retry", "3",
+        "--connect-timeout", "15", "--max-time", "120",
+        "--user-agent", "RusCrafting-E2E/1.0 (https://github.com/alexey-va/ProxyARC)",
+        "--output", str(target), url,
+    ], check=True)
+    assert hashlib.sha256(target.read_bytes()).hexdigest() == sha256, f"Checksum mismatch: {target.name}"
+
+
+def prepare_velocity(build):
+    build.mkdir(exist_ok=True)
+    directory = Path(tempfile.mkdtemp(prefix="velocity-e2e-", dir=build))
+    print(f"Velocity E2E artifacts: {directory}", flush=True)
+    download_jar(VELOCITY_URL, VELOCITY_SHA, directory / "velocity.jar")
+    shutil.copy(FIXTURES / "velocity.toml", directory / "velocity.toml")
+    bstats = directory / "plugins/bStats"
+    bstats.mkdir(parents=True)
+    (bstats / "config.txt").write_text("enabled=false\n")
+    return directory
+
+
+def java_environment():
+    return {key: os.environ[key] for key in ("HOME", "PATH", "JAVA_HOME", "TMPDIR", "LANG") if key in os.environ}
+
+
+def callback_ready():
+    try:
+        return request("/callbacks/minecraft-rating") == (405, "method_not_allowed")
+    except (URLError, TimeoutError):
+        return False
+
+
 @contextmanager
-def running_velocity(directory, environment, phase):
+def running_velocity(directory, environment, phase, *, require_callback=True):
     log_path = directory / f"velocity-{phase}.log"
     with log_path.open("w") as log:
         process = subprocess.Popen([
-            "java", "-Xms128M", "-Xmx512M", "-Dterminal.jline=false",
+            "java", "-Xms128M", "-Xmx768M", "-Dterminal.jline=false", "-Djava.awt.headless=true",
             "-jar", "velocity.jar",
         ], cwd=directory, env=environment, stdin=subprocess.PIPE, stdout=log,
             stderr=subprocess.STDOUT, text=True)
@@ -123,20 +175,14 @@ def running_velocity(directory, environment, phase):
             deadline = time.monotonic() + 120
             while time.monotonic() < deadline:
                 assert process.poll() is None, f"Velocity exited: {log_path}\n{log_path.read_text()[-12000:]}"
-                try:
-                    callback_ready = request("/callbacks/minecraft-rating") == (405, "method_not_allowed")
-                except (URLError, TimeoutError):
-                    callback_ready = False
-                if callback_ready:
-                    try:
+                output = log_path.read_text(errors="replace")
+                if "Listening on /127.0.0.1:25577" in output and "Done (" in output:
+                    if not require_callback or callback_ready():
                         assert_minecraft_status(phase)
                         break
-                    except ConnectionRefusedError:
-                        # The callback can be ready before Velocity binds its game port.
-                        pass
                 time.sleep(0.2)
             else:
-                raise AssertionError(f"Velocity callback and game port not ready: {log_path}\n{log_path.read_text()[-12000:]}")
+                raise AssertionError(f"Velocity not ready: {log_path}\n{log_path.read_text()[-12000:]}")
             yield
         finally:
             if process.poll() is None:
@@ -151,30 +197,25 @@ def running_velocity(directory, environment, phase):
                     except subprocess.TimeoutExpired:
                         process.kill()
                         process.wait(timeout=5)
+        assert process.returncode == 0, f"Velocity exit {process.returncode}: {log_path}"
+        output = log_path.read_text(errors="replace")
+        assert " ERROR]" not in output and "failed to initialize" not in output, output[-12000:]
+        assert "Shutting down the proxy..." in output, output[-12000:]
 
 
 def main():
-    build = ROOT / "build"
-    build.mkdir(exist_ok=True)
-    directory = Path(tempfile.mkdtemp(prefix="velocity-e2e-", dir=build))
-    print(f"Velocity E2E artifacts: {directory}", flush=True)
     jar = ROOT / "build/libs/ProxyARC.jar"
     assert jar.is_file(), "Run ./gradlew shadowJar before this acceptance test"
-    download = Request(VELOCITY_URL, headers={
-        "User-Agent": "RusCrafting-E2E/1.0 (https://github.com/alexey-va/ProxyARC)",
-    })
-    with urlopen(download, timeout=60) as response:
-        content = response.read()
-    assert hashlib.sha256(content).hexdigest() == VELOCITY_SHA, "Velocity checksum mismatch"
-    (directory / "velocity.jar").write_bytes(content)
+    directory = prepare_velocity(ROOT / "build")
     modules = directory / "plugins/proxyarc/modules"
     modules.mkdir(parents=True)
     shutil.copy(jar, directory / "plugins/ProxyARC.jar")
-    shutil.copy(FIXTURES / "velocity.toml", directory / "velocity.toml")
-    shutil.copy(FIXTURES / "votes.yml", modules / "votes.yml")
-    for module in ("redis", "logging", "discord", "telegram", "portal-bridge"):
+    for module in ("votes", "player-telemetry"):
+        shutil.copy(FIXTURES / f"{module}.yml", modules / f"{module}.yml")
+    (modules / "redis.yml").write_text("enabled: false\nserver-name: velocity-e2e\n")
+    for module in ("logging", "discord", "telegram", "portal-bridge", "ops-http"):
         (modules / f"{module}.yml").write_text("enabled: false\n")
-    environment = os.environ | {
+    environment = java_environment() | {
         "PROXYARC_E2E_MYSQL_PASSWORD": PASSWORD,
         "PROXYARC_E2E_CALLBACK_SECRET": SECRET,
     }
@@ -183,6 +224,7 @@ def main():
     signature = hashlib.sha1((nickname + timestamp + SECRET).encode()).hexdigest()
     form = urlencode({"username": nickname, "timestamp": timestamp, "signature": signature}).encode()
     with running_velocity(directory, environment, "first"):
+        heartbeat = await_telemetry()
         assert request("/callbacks/minecraft-rating", form) == (200, "ok")
         assert_pending_events(1)
         print("PASS real Velocity records signed callback and both pending currency components", flush=True)
@@ -196,6 +238,7 @@ def main():
         print("PASS concurrent replay and invalid signature preserve one durable event", flush=True)
 
     with running_velocity(directory, environment, "restarted"):
+        await_telemetry(heartbeat)
         assert request("/callbacks/minecraft-rating", form) == (200, "ok")
         assert_pending_events(1)
         boundary = "ProxyArcE2EBoundary"
