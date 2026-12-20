@@ -1,94 +1,75 @@
-# Ручные и live интеграционные тесты Скорена (OpenRouter)
+# Проверка маршрутизации Скорена
 
-Проверяют **реальный** роутер: промпт `src/main/resources/prompts/router.txt` и тот же user-payload, что `RouterContext.toUserContent()` в Kotlin.
+## Что проверяет CI
 
-## Подготовка
+Из корня ProxyARC с Java 25 можно повторить проверки без ключа и запросов к модели.
 
 ```bash
-cd ProxyARC/tools/router_eval
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-
-export OPENROUTER_API_KEY="sk-or-..."   # из modules/llm.yml на velocity
-export ROUTER_MODEL="deepseek/deepseek-v4-flash"   # опционально
-
-# Если без прокси (локально):
-export OPENROUTER_PROXY_ENABLED=false   # только для Kotlin liveTest
+./gradlew test --tests 'ru.arc.ai.routing.*' --tests ru.arc.ai.BugSurveyActionHintTest \
+  --tests ru.arc.ai.tickets.BugTicketDialogContextTest
+python3 -B -m unittest discover -s tools/router_eval -p test_router.py -v
 ```
 
-На проде OpenRouter часто идёт через HTTP-проки из `llm.yml`. Python eval ходит напрямую — с локальной машины может нужен VPN/проки или ключ с доступом.
+Gradle берёт примеры из [cases.json](cases.json). Kotlin собирает запросы через
+`RouterContext.toUserContent()`. Тесты проверяют права на ответ, контекст
+открытой заявки, историю чата и разницу между обычным ответом и активным опросом.
+Обработчик сообщений выбирает очередь, связывает свидетелей с автором и удаляет
+связи после закрытия опроса. Очереди агентов в этих тестах заменены заглушками.
 
-## 1. Автоматический strict suite (OpenRouter)
+Python проверяет разбор ответа и подготовку примеров для ручной оценки. Утилита
+формирует запрос самостоятельно. Формат запроса плагина проверяет Kotlin.
+При добавлении примера задайте уникальный `id`, поля `input` и ожидаемый
+`expected` из `skip`, `chat`, `bug`. Вариант с опросом получает отдельный
+`id` и `active_bug_survey=true`. Если нужны шаги в игре, запишите их в
+[manual_scenarios.json](manual_scenarios.json).
+
+## Отдельная проверка OpenRouter
+
+Команды ниже отправляют платные запросы. Заранее задайте
+`OPENROUTER_API_KEY` в окружении. Для выбора модели доступна
+`ROUTER_MODEL`. Kotlin также читает `OPENROUTER_PROXY_ENABLED` и параметры
+`OPENROUTER_PROXY_HOST` и `OPENROUTER_PROXY_PORT`. Python обращается напрямую.
+
+Из корня ProxyARC запустите клиент плагина с явным разрешением.
 
 ```bash
-python3 eval_router.py -v
-# или с паузой между запросами (rate limit):
+RUN_LIVE_ROUTER_TESTS=true ./gradlew liveTest
+```
+
+В этом прогоне проверяется классификация самой модели. Для проверки итогового
+решения CI отдельно заполняет локальные хранилища опросов и заявок, передаёт
+заданный ответ модели в `RouteDecisionPolicy` и сверяет итоговый маршрут.
+Обычная задача `test` исключает платный набор даже при наличии ключа.
+Отсутствие разрешения или ключа останавливает `liveTest` с ошибкой.
+
+Для ручной оценки и пошаговой сверки перейдите в каталог инструментов.
+Запускайте только нужную команду. Каждый прогон заново вызывает модель.
+
+```bash
+cd tools/router_eval
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install -r requirements.txt
 python3 eval_router.py --delay 2 -v
-```
-
-Кейсы: `cases.json` — strict assert `intent == expected`, ответ не пустой.
-
-## 2. Ручной прогон сценариев (OpenRouter + чеклист в игре)
-
-```bash
-# Пошагово с паузой — читать шаги в игре и сверять intent
 python3 run_manual.py --pause --suite manual
-
-# Все manual + strict cases
 python3 run_manual.py --suite all --delay 1.5
+RUN_LIVE_ROUTER_TESTS=true python3 -m pytest -m live -v
 ```
 
-Сценарии: `manual_scenarios.json` — title, шаги в Minecraft, acceptance criteria, live OpenRouter call.
+Платный тест в `pytest` тоже требует явного разрешения и ключа. Проверка модели
+отклоняет пустой ответ, ошибку разбора и локальное резервное решение.
+Успех запроса сам по себе не подтверждает доставку сообщения игроку.
 
-## 3. pytest live
+## Ручная проверка в игре
 
-```bash
-pytest -m live -v          # нужен OPENROUTER_API_KEY
-pytest -m "not live" -v    # только offline parser
-```
+Проверяйте работу ответов в среде, где включён нужный обработчик.
+В режиме наблюдения отправка сообщений и изменение заявок отключены.
 
-## 4. Kotlin liveTest (тот же код, что на velocity)
-
-```bash
-cd ProxyARC
-export OPENROUTER_API_KEY="sk-or-..."
-export OPENROUTER_PROXY_ENABLED=false   # или true + OPENROUTER_PROXY_HOST/PORT
-
-./gradlew liveTest
-```
-
-Использует `AssistantRouter` + `OpenRouterRouterLlmGateway` + `RouteDecisionPolicy` — полный путь как в проде.
-
-## 5. Ручной чеклист в игре (после деплоя)
-
-| # | Действие | Ожидание |
-|---|----------|----------|
-| A | `rtp не работает` (без !) | Личка: «завёл тикет RB-xxxxx»; в паблик тишина |
-| B | Ответ на личку: «в мире биомов» | update тикета; личка «записал»; не chat в паблик |
-| C | Open ticket + `!скорен ку` | bug-сценарий, не «починилось или как» в паблик |
-| D | `!скорен ку` → ответ → `!нет не починили` | chat continuation, ответ в паблик |
-| E | `скорен ку` без ! | skip или bug, не chat |
-| F | Контекст в логах/observe | `Скорен » текст` без `[скорен]` и без `[ответ скорену]` |
-
-Логи на velocity:
-
-```bash
-grep -E 'Router classify|Route bug|личка|Assistant' velocity/logs/latest.log | tail -40
-```
-
-## Файлы
-
-| Файл | Назначение |
-|------|------------|
-| `router.py` | OpenRouter client + payload как в Kotlin |
-| `cases.json` | Strict regression (CI optional) |
-| `manual_scenarios.json` | Сценарии с шагами в игре |
-| `eval_router.py` | Batch strict eval |
-| `run_manual.py` | Interactive manual + live API |
-| `test_router.py` | pytest offline + `@pytest.mark.live` |
-
-## Добавить кейс
-
-1. Добавить объект в `cases.json` (для автоматики).
-2. Для ручного — дублировать в `manual_scenarios.json` с `steps_in_game` и `acceptance`.
-3. Для Kotlin — скопировать `cases.json` в `src/test/resources/router_eval/cases.json`.
+| Действие | Ожидание |
+|---|---|
+| Написать `rtp не работает` без `!` | Сообщение о проблеме попадает в очередь ошибок. Уточнения идут в личку. |
+| В активном опросе ответить `в мире биомов` | Подробности относятся к существующей заявке. |
+| При открытой заявке поздороваться через `!скорен ку` | Приветствие остаётся обычным разговором. |
+| После приветствия продолжить беседу без активного опроса | Ответ остаётся в чате. |
+| Обратиться `скорен ку` без `!` | Прямое обращение допускает ответ. |
+| Написать `продам ключ` после публичного вопроса об ошибке | Продавец не становится свидетелем. |

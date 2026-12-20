@@ -31,9 +31,9 @@ object RouterJsonParser {
     }
 
     private fun parseJsonObject(text: String, raw: String): RouteDecision {
-        val tree = gson.fromJson(text, Map::class.java)
+        val tree = gson.fromJson(text, Map::class.java) ?: return failed(raw, "parse_failed")
         val intentRaw = tree["intent"]?.toString()?.trim().orEmpty()
-        val intent = RouteIntent.fromWire(intentRaw) ?: RouteIntent.SKIP
+        val intent = RouteIntent.fromWire(intentRaw) ?: return failed(raw, "invalid_intent")
         val confidence =
             when (val value = tree["confidence"]) {
                 is Number -> value.toDouble().coerceIn(0.0, 1.0)

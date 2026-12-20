@@ -64,7 +64,7 @@ def run_manual(
                 input("Enter — следующий сценарий…")
             continue
 
-        ok = expected is None or result.intent == expected
+        ok = result.ok and (expected is None or result.intent == expected)
         mark = "OK" if ok else "MISMATCH"
         if not ok:
             issues += 1

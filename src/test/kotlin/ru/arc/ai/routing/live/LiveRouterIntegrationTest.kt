@@ -2,30 +2,19 @@ package ru.arc.ai.routing.live
 
 import io.kotest.core.spec.style.FreeSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldNotBeBlank
-import org.junit.jupiter.api.Tag
 import ru.arc.ai.llm.OpenRouterLlmClient
-import ru.arc.ai.routing.dispatch.RouteDecisionPolicy
 import ru.arc.ai.routing.router.AssistantRouter
 import ru.arc.ai.routing.router.OpenRouterRouterLlmGateway
 import ru.arc.ai.routing.router.RouterConfig
 import ru.arc.ai.routing.router.RouterPrompt
 
-/**
- * Live integration: real OpenRouter HTTP. Skipped when OPENROUTER_API_KEY is unset.
- *
- * Run: ./gradlew liveTest
- */
-@Tag("live")
+/** Paid OpenRouter calls are opt-in, including when launched from the IDE. */
 class LiveRouterIntegrationTest : FreeSpec({
     val apiKey = System.getenv("OPENROUTER_API_KEY")?.trim().orEmpty()
     val runLive = System.getenv("RUN_LIVE_ROUTER_TESTS") == "true"
-    if (!runLive || apiKey.isEmpty()) {
-        "live router" - {
-            "skipped — set RUN_LIVE_ROUTER_TESTS=true and OPENROUTER_API_KEY for ./gradlew liveTest" {
-            }
-        }
-    } else {
+    if (runLive && apiKey.isNotEmpty()) {
         val llmConfig = LiveTestLlmConfig
         val llmClient = OpenRouterLlmClient.create(llmConfig)
         val routerModel =
@@ -51,9 +40,7 @@ class LiveRouterIntegrationTest : FreeSpec({
 
         val promptText =
             RouterPrompt::class.java.getResourceAsStream("/prompts/router.txt")!!
-                .bufferedReader()
-                .readText()
-                .trim()
+                .bufferedReader().use { it.readText().trim() }
         val router =
             AssistantRouter(
                 prompt = RouterPrompt.forTest(promptText),
@@ -69,10 +56,10 @@ class LiveRouterIntegrationTest : FreeSpec({
             cases.forEach { case ->
                 "${case.id} → ${case.expected}" {
                     val context = RouterLiveCaseLoader.toContext(case)
-                    val rawDecision = router.classify(context).join()
-                    val decision =
-                        RouteDecisionPolicy.apply(context.message, context.meta, rawDecision, routerConfig)
-
+                    // Evaluate the model here. The dispatch policy is tested separately
+                    // with populated in-memory ticket and survey stores in RouterCaseReplayTest.
+                    val decision = router.classify(context).join()
+                    decision.model shouldNotBe "heuristic"
                     decision.parseOk shouldBe true
                     decision.raw.shouldNotBeBlank()
                     decision.intent shouldBe RouterLiveCaseLoader.expectedIntent(case)

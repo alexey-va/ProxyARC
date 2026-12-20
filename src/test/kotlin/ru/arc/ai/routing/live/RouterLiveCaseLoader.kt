@@ -7,7 +7,11 @@ import ru.arc.ai.routing.history.RouteRecord
 import ru.arc.ai.routing.ingress.InboundMessage
 import ru.arc.ai.routing.ingress.InboundMeta
 import ru.arc.ai.routing.router.RouteIntent
+import ru.arc.ai.routing.survey.BugSurveySession
 import ru.arc.ai.tickets.IssueTicket
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
 
 data class RouterLiveCase(
     val id: String,
@@ -16,8 +20,9 @@ data class RouterLiveCase(
 )
 
 data class RouterLiveCaseInput(
-    val player: String,
-    val message: String,
+    // Gson invokes the no-arg constructor so omitted JSON fields retain their Kotlin defaults.
+    val player: String = "",
+    val message: String = "",
     val raw_text: String? = null,
     val server: String? = null,
     val source: String = "game",
@@ -32,8 +37,17 @@ data class RouterLiveCaseInput(
     val open_ticket_summary: String? = null,
     val open_ticket_server: String? = null,
     val recent_chat: List<String> = emptyList(),
-    val recent_open_tickets: List<String> = emptyList(),
-    val recent_routes: List<String> = emptyList(),
+    val active_bug_survey: Boolean = false,
+    val survey_ticket: String? = null,
+    val survey_topic: String? = null,
+    val recent_routes: List<RouterLiveRoute> = emptyList(),
+)
+
+data class RouterLiveRoute(
+    val time: String,
+    val intent: String,
+    val confidence: Double,
+    val message: String,
 )
 
 object RouterLiveCaseLoader {
@@ -44,7 +58,15 @@ object RouterLiveCaseLoader {
             RouterLiveCaseLoader::class.java.getResourceAsStream(resourcePath)
                 ?: error("Missing test resource: $resourcePath")
         val type = object : TypeToken<List<RouterLiveCase>>() {}.type
-        return gson.fromJson(stream.reader(), type)
+        val cases = stream.bufferedReader(Charsets.UTF_8).use { gson.fromJson<List<RouterLiveCase>>(it, type) }
+        require(cases.isNotEmpty()) { "Empty router suite: $resourcePath" }
+        val ids = mutableSetOf<String>()
+        for (case in cases) {
+            require(case.id.isNotBlank() && ids.add(case.id)) { "Missing or duplicate router case id: ${case.id}" }
+            require(case.input.player.isNotBlank() && case.input.message.isNotBlank()) { "Incomplete router case: ${case.id}" }
+            expectedIntent(case)
+        }
+        return cases
     }
 
     fun toContext(case: RouterLiveCase): RouterContext {
@@ -53,7 +75,8 @@ object RouterLiveCaseLoader {
         val source =
             when (input.source.lowercase()) {
                 "discord" -> InboundMessage.Source.DISCORD
-                else -> InboundMessage.Source.GAME
+                "game" -> InboundMessage.Source.GAME
+                else -> error("Unknown source for ${case.id}: ${input.source}")
             }
 
         val openTicket =
@@ -71,18 +94,13 @@ object RouterLiveCaseLoader {
             }
 
         val recentRoutes =
-            input.recent_routes.mapIndexed { index, line ->
-                val intent =
-                    when {
-                        line.contains(" bug ", ignoreCase = true) -> RouteIntent.BUG
-                        line.contains(" chat ", ignoreCase = true) -> RouteIntent.CHAT
-                        else -> RouteIntent.SKIP
-                    }
+            input.recent_routes.map { route ->
+                val time = LocalDate.ofEpochDay(0).atTime(LocalTime.parse(route.time)).atZone(ZoneId.systemDefault())
                 RouteRecord(
-                    timestampMs = index.toLong(),
-                    intent = intent,
-                    messageSnippet = line,
-                    confidence = 0.5,
+                    timestampMs = time.toInstant().toEpochMilli(),
+                    intent = requireNotNull(RouteIntent.fromWire(route.intent)) { "Unknown route for ${case.id}: ${route.intent}" },
+                    messageSnippet = route.message,
+                    confidence = route.confidence,
                 )
             }
 
@@ -108,9 +126,22 @@ object RouterLiveCaseLoader {
             openTicket = openTicket,
             recentOpenTickets = emptyList(),
             recentRoutes = recentRoutes,
+            activeBugSurvey =
+                if (input.active_bug_survey) {
+                    BugSurveySession(
+                        player = input.player,
+                        startedAtMs = 1L,
+                        lastActivityAtMs = 1L,
+                        ticketId = input.survey_ticket,
+                        topicHint = input.survey_topic,
+                        participants = linkedSetOf(input.player),
+                    )
+                } else {
+                    null
+                },
         )
     }
 
     fun expectedIntent(case: RouterLiveCase): RouteIntent =
-        RouteIntent.fromWire(case.expected) ?: RouteIntent.SKIP
+        requireNotNull(RouteIntent.fromWire(case.expected)) { "Unknown intent for ${case.id}: ${case.expected}" }
 }

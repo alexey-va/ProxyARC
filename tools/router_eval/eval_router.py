@@ -31,6 +31,8 @@ def run_eval(
         return 2
 
     cases = load_cases(cases_path)
+    if not cases:
+        raise ValueError("Empty router suite")
     passed = 0
     failed: list[str] = []
 
@@ -58,13 +60,8 @@ def run_eval(
         acceptable = case.get("acceptable", [])
         if not intent_ok and acceptable and result.intent in acceptable:
             intent_ok = True
-        has_response = result.raw.strip() != "" or result.model == "heuristic"
-        ok = intent_ok and has_response
-        mark = "OK"
-        if ok and result.model == "heuristic":
-            mark = "OK~"
-        elif not ok:
-            mark = "FAIL"
+        ok = intent_ok and result.ok
+        mark = "OK" if ok else "FAIL"
         if ok:
             passed += 1
         else:

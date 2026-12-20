@@ -1,5 +1,6 @@
 package ru.arc.ai.routing.survey
 
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FreeSpec
 import io.kotest.matchers.shouldBe
 import ru.arc.ai.AssistantRunMode
@@ -26,6 +27,29 @@ class BugSurveyLifecycleTest : FreeSpec({
             hadToolCalls = false,
             message = "уже заработало после перезахода, проблему решил",
         ) shouldBe true
+    }
+
+    "asking about a fix, reporting it failed or declining closure cannot close the ticket automatically" {
+        val messages =
+            listOf(
+                "скорен починили rtp?",
+                "нет не починили",
+                "пока не заработало",
+                "не закрывай тикет",
+                "всё ок, но не закрывай тикет",
+                "можно закрыть тикет?",
+                "don't close ticket",
+                "я не просил закрыть тикет",
+                "не надо пока закрывать тикет, всё ок",
+                "я не уверен, что починилось",
+            )
+        for (text in messages) {
+            withClue(text) {
+                BugSurveyLifecycle.shouldResolveWithoutTools(AssistantRunMode.BUG_SURVEY, false, text) shouldBe false
+            }
+        }
+        BugSurveyLifecycle.shouldResolveWithoutTools(AssistantRunMode.BUG_SURVEY, false, "закрой тикет") shouldBe true
+        BugSurveyLifecycle.shouldResolveWithoutTools(AssistantRunMode.BUG_SURVEY, false, "ложная тревога, не баг") shouldBe true
     }
 
     "deterministic close does not override a successful tool chain" {

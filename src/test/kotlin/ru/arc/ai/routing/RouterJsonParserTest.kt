@@ -44,6 +44,20 @@ class RouterJsonParserTest : FreeSpec({
             result.parseOk shouldBe true
         }
 
+        "an explicit skip is a valid model result" {
+            val result = RouterJsonParser.parse("""{"intent":"skip","reason":"ordinary chat"}""")
+            result.intent shouldBe RouteIntent.SKIP
+            result.parseOk shouldBe true
+        }
+
+        for (invalid in listOf("null", "{}", """{"intent":"cht"}""", """{"intent":null}""")) {
+            "invalid response $invalid cannot be counted as a valid skip" {
+                val result = RouterJsonParser.parse(invalid)
+                result.intent shouldBe RouteIntent.SKIP
+                result.parseOk shouldBe false
+            }
+        }
+
         "empty response fails to skip" {
             val result = RouterJsonParser.parse("")
             result.intent shouldBe RouteIntent.SKIP

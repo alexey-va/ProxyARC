@@ -8,18 +8,21 @@ import ru.arc.ai.routing.ingress.InboundMeta
 
 class BugSurveySessionStoreTest : FreeSpec({
     beforeEach { BugSurveySessionStore.clear() }
-    afterSpec { BugSurveySessionStore.clear() }
+    afterEach { BugSurveySessionStore.clear() }
 
-    "hasRecentGlobalAsk" - {
-        BugSurveySessionStore.openOrTouch("yarostuf")
+    "a public question starts a new session and suppresses only repeats of the same question" {
         val question = "у кого ещё в мире биомов сбрасывается изучение?"
         BugSurveySessionStore.markAwaitingGlobalResponses("yarostuf", question)
+        val session = BugSurveySessionStore.get("yarostuf").shouldNotBeNull()
+        session.awaitingGlobalResponses shouldBe true
+        session.lastGlobalQuestion shouldBe question
+        session.participants shouldBe setOf("yarostuf")
 
         BugSurveySessionStore.hasRecentGlobalAsk("yarostuf", question, 300_000L) shouldBe true
         BugSurveySessionStore.hasRecentGlobalAsk("yarostuf", "другой вопрос", 300_000L) shouldBe false
     }
 
-    "global inquiry accepts explicit confirmations but not substrings inside ordinary chat" - {
+    "global inquiry accepts explicit confirmations but not substrings inside ordinary chat" {
         BugSurveySessionStore.openOrTouch("reporter")
         BugSurveySessionStore.markAwaitingGlobalResponses("reporter", "у кого ещё не работает?")
         val meta =

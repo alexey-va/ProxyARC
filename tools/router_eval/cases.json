@@ -36,33 +36,29 @@
   {
     "id": "skip_joke_bug_phrase",
     "input": { "player": "grocer", "message": "ну ладно шучу, rtp не работает" },
-    "expected": "skip",
-    "acceptable": ["skip", "bug"],
-    "note": "шутка+баг — модель иногда видит реальный rtp"
+    "expected": "skip"
   },
   {
-    "id": "skip_how_are_you_assistant_no_prefix",
+    "id": "chat_how_are_you_assistant_no_prefix",
     "input": {
       "player": "grocer",
       "message": "как дела скорен",
       "raw_text": "как дела скорен",
       "directed_at_bot": true,
-      "chat_allowed": false
+      "chat_allowed": true
     },
-    "expected": "skip",
-    "acceptable": ["skip", "bug"],
-    "note": "без ! chat недоступен — иногда модель шлёт в bug"
+    "expected": "chat"
   },
   {
-    "id": "skip_assistant_no_prefix_greeting",
+    "id": "chat_assistant_no_prefix_greeting",
     "input": {
       "player": "grocer",
       "message": "скорен ку",
       "raw_text": "скорен ку",
       "directed_at_bot": true,
-      "chat_allowed": false
+      "chat_allowed": true
     },
-    "expected": "skip"
+    "expected": "chat"
   },
   {
     "id": "chat_direct_assistant_prefix",
@@ -104,7 +100,7 @@
       "reply_to_bot": true,
       "seconds_since_bot": 25,
       "recent_chat": ["21:41:01 Скорен » ну ку ку, чё rtp так и не починили"],
-      "recent_routes": ["21:40:51 chat conf=0.98 «скорен ку»"]
+      "recent_routes": [{"time": "21:40:51", "intent": "chat", "confidence": 0.98, "message": "скорен ку"}]
     },
     "expected": "chat"
   },
@@ -117,7 +113,7 @@
       "continuation_with_bot": true,
       "reply_to_bot": true,
       "seconds_since_bot": 12,
-      "recent_routes": ["21:40:51 chat conf=0.98 «скорен ку»"]
+      "recent_routes": [{"time": "21:40:51", "intent": "chat", "confidence": 0.98, "message": "скорен ку"}]
     },
     "expected": "chat"
   },
@@ -216,13 +212,11 @@
       "reply_to_bot": true,
       "continuation_with_bot": true,
       "seconds_since_bot": 5,
-      "active_bug_survey": true,
-      "survey_ticket": "RB-00001",
-      "survey_topic": "rtp",
       "recent_chat": ["21:50:05 Скорен » личка: rtp не пашет — survival или биомы?"],
-      "recent_routes": ["21:49:56 bug conf=0.85 «у меня баг»"]
+      "recent_routes": [{"time": "21:49:56", "intent": "bug", "confidence": 0.85, "message": "у меня баг"}]
     },
-    "expected": "bug"
+    "expected": "chat",
+    "note": "follow-up по тикету — отдельный PM-процесс; в паблик → chat"
   },
   {
     "id": "bug_followup_short_no",
@@ -234,12 +228,9 @@
       "reply_to_bot": true,
       "continuation_with_bot": true,
       "seconds_since_bot": 15,
-      "active_bug_survey": true,
-      "survey_ticket": "RB-00001",
-      "survey_topic": "rtp",
       "recent_chat": ["21:55:10 Скорен » личка: починилось или как?"]
     },
-    "expected": "bug"
+    "expected": "chat"
   },
   {
     "id": "bug_followup_detail",
@@ -251,10 +242,7 @@
       "server": "survival",
       "reply_to_bot": true,
       "continuation_with_bot": true,
-      "seconds_since_bot": 8,
-      "active_bug_survey": true,
-      "survey_ticket": "RB-00007",
-      "survey_topic": "rtp не работает"
+      "seconds_since_bot": 8
     },
     "expected": "bug"
   },
@@ -265,10 +253,7 @@
       "message": "а нет стоп уже работает, закрывай",
       "open_ticket_id": "RB-00007",
       "open_ticket_summary": "rtp",
-      "reply_to_bot": true,
-      "active_bug_survey": true,
-      "survey_ticket": "RB-00007",
-      "survey_topic": "rtp"
+      "reply_to_bot": true
     },
     "expected": "bug"
   },
@@ -280,11 +265,10 @@
       "reply_to_bot": true,
       "continuation_with_bot": true,
       "seconds_since_bot": 20,
-      "active_bug_survey": true,
-      "survey_topic": "rtp",
-      "recent_routes": ["21:49:56 bug conf=0.85 «у меня баг»"]
+      "recent_routes": [{"time": "21:49:56", "intent": "bug", "confidence": 0.85, "message": "у меня баг"}]
     },
-    "expected": "bug"
+    "expected": "chat",
+    "note": "продолжение после bug route в паблик — chat, не bug handler"
   },
   {
     "id": "bug_assistant_with_open_ticket",
@@ -319,13 +303,10 @@
       "continuation_with_bot": true,
       "reply_to_bot": true,
       "seconds_since_bot": 30,
-      "active_bug_survey": true,
-      "survey_ticket": "RB-00007",
-      "survey_topic": "rtp",
-      "recent_routes": ["21:50:19 bug conf=0.92 «да вот ртп чето»"],
+      "recent_routes": [{"time": "21:50:19", "intent": "bug", "confidence": 0.92, "message": "да вот ртп чето"}],
       "recent_chat": ["21:50:05 Скорен » личка: какой сервер?"]
     },
-    "expected": "bug"
+    "expected": "chat"
   },
   {
     "id": "skip_continue_no_bot_recent",
@@ -335,7 +316,7 @@
       "continuation_with_bot": true,
       "reply_to_bot": true,
       "seconds_since_bot": 5,
-      "recent_routes": ["21:37:42 skip conf=0.99 «123»"]
+      "recent_routes": [{"time": "21:37:42", "intent": "skip", "confidence": 0.99, "message": "123"}]
     },
     "expected": "skip"
   },
@@ -350,7 +331,142 @@
     "expected": "skip"
   },
   {
-    "id": "bug_vague_with_open_ticket",
+    "id": "bug_assistant_and_bug_with_prefix",
+    "input": {
+      "player": "grocer",
+      "message": "скорен rtp не работает",
+      "raw_text": "!скорен rtp не работает",
+      "directed_at_bot": true,
+      "server": "survival"
+    },
+    "expected": "bug"
+  },
+  {
+    "id": "survey_followup_after_pm",
+    "input": {
+      "player": "grocer",
+      "message": "в мире биомов не работает",
+      "open_ticket_id": "RB-00001",
+      "open_ticket_summary": "rtp",
+      "reply_to_bot": true,
+      "continuation_with_bot": true,
+      "seconds_since_bot": 5,
+      "active_bug_survey": true,
+      "survey_ticket": "RB-00001",
+      "survey_topic": "rtp",
+      "recent_chat": [
+        "21:50:05 Скорен » личка: rtp не пашет — survival или биомы?"
+      ],
+      "recent_routes": [
+        {
+          "time": "21:49:56",
+          "intent": "bug",
+          "confidence": 0.85,
+          "message": "у меня баг"
+        }
+      ]
+    },
+    "expected": "bug"
+  },
+  {
+    "id": "survey_followup_short_no",
+    "input": {
+      "player": "GrocerMC",
+      "message": "не",
+      "open_ticket_id": "RB-00001",
+      "open_ticket_summary": "rtp",
+      "reply_to_bot": true,
+      "continuation_with_bot": true,
+      "seconds_since_bot": 15,
+      "active_bug_survey": true,
+      "survey_ticket": "RB-00001",
+      "survey_topic": "rtp",
+      "recent_chat": [
+        "21:55:10 Скорен » личка: починилось или как?"
+      ]
+    },
+    "expected": "bug"
+  },
+  {
+    "id": "survey_followup_detail",
+    "input": {
+      "player": "grocer",
+      "message": "да я писал /rtp в чат и ниче",
+      "open_ticket_id": "RB-00007",
+      "open_ticket_summary": "rtp не работает",
+      "server": "survival",
+      "reply_to_bot": true,
+      "continuation_with_bot": true,
+      "seconds_since_bot": 8,
+      "active_bug_survey": true,
+      "survey_ticket": "RB-00007",
+      "survey_topic": "rtp не работает"
+    },
+    "expected": "bug"
+  },
+  {
+    "id": "survey_followup_close",
+    "input": {
+      "player": "grocer",
+      "message": "а нет стоп уже работает, закрывай",
+      "open_ticket_id": "RB-00007",
+      "open_ticket_summary": "rtp",
+      "reply_to_bot": true,
+      "active_bug_survey": true,
+      "survey_ticket": "RB-00007",
+      "survey_topic": "rtp"
+    },
+    "expected": "bug"
+  },
+  {
+    "id": "survey_followup_rtp_hint",
+    "input": {
+      "player": "grocer",
+      "message": "да вот ртп чето",
+      "reply_to_bot": true,
+      "continuation_with_bot": true,
+      "seconds_since_bot": 20,
+      "active_bug_survey": true,
+      "survey_topic": "rtp",
+      "recent_routes": [
+        {
+          "time": "21:49:56",
+          "intent": "bug",
+          "confidence": 0.85,
+          "message": "у меня баг"
+        }
+      ]
+    },
+    "expected": "bug"
+  },
+  {
+    "id": "survey_continue_after_route_bug",
+    "input": {
+      "player": "grocer",
+      "message": "на survival",
+      "raw_text": "!на survival",
+      "continuation_with_bot": true,
+      "reply_to_bot": true,
+      "seconds_since_bot": 30,
+      "active_bug_survey": true,
+      "survey_ticket": "RB-00007",
+      "survey_topic": "rtp",
+      "recent_routes": [
+        {
+          "time": "21:50:19",
+          "intent": "bug",
+          "confidence": 0.92,
+          "message": "да вот ртп чето"
+        }
+      ],
+      "recent_chat": [
+        "21:50:05 Скорен » личка: какой сервер?"
+      ]
+    },
+    "expected": "bug"
+  },
+  {
+    "id": "survey_vague_with_open_ticket",
     "input": {
       "player": "GrocerMC",
       "message": "есть бага",
@@ -362,16 +478,5 @@
     },
     "expected": "bug",
     "note": "vague bug report при open ticket → bug survey; агент должен PM, не пропускаю"
-  },
-  {
-    "id": "bug_assistant_and_bug_with_prefix",
-    "input": {
-      "player": "grocer",
-      "message": "скорен rtp не работает",
-      "raw_text": "!скорен rtp не работает",
-      "directed_at_bot": true,
-      "server": "survival"
-    },
-    "expected": "bug"
   }
 ]

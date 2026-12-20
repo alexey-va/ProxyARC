@@ -51,6 +51,13 @@ object RouterBugHeuristic {
             "close ticket",
         )
 
+    // An automatic close needs an unambiguous statement. A negation may be
+    // separated from the verb ("не просил закрыть"). "Не баг" is itself a resolution.
+    private val negativeReply = Regex("""(?U)\b(?:не(?!\s+баг\b)|(?:do\s+not|don['’]t)\s+close)\b""")
+
+    private fun permitsResolution(lower: String): Boolean =
+        '?' !in lower && '？' !in lower && !negativeReply.containsMatchIn(lower)
+
     private val reportedBug =
         Regex(
             """(?iuU)(?:""" +
@@ -266,13 +273,12 @@ object RouterBugHeuristic {
 
     fun looksLikeResolved(text: String): Boolean {
         val lower = text.trim().lowercase()
-        if (lower.contains("не работает") || lower.contains("не пашет")) return false
-        return resolutionPhrases.any { lower.contains(it) }
+        return resolutionPhrases.any { lower.contains(it) } && permitsResolution(lower)
     }
 
     fun looksLikeCloseTicket(text: String): Boolean {
         val lower = text.trim().lowercase()
-        return closeTicketPhrases.any { lower.contains(it) }
+        return closeTicketPhrases.any { lower.contains(it) } && permitsResolution(lower)
     }
 
     /** Smalltalk to Скорен during survey — not a bug follow-up. */

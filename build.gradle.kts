@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "ru.arc"
-version = "1.0.33"
+version = "1.0.34"
 description = "ProxyARC Velocity plugin"
 
 val arcCoreVersion = "2.7.101"
@@ -102,11 +102,17 @@ val redisModuleResources =
         },
     )
 
+// Kotest FreeSpec does not honor Jupiter's @Tag. Restrict discovery before either engine runs.
+val liveRouterSpecs = "ru/arc/ai/routing/live/**"
+
 tasks {
+    processTestResources {
+        from("tools/router_eval/cases.json") { into("router_eval") }
+    }
+
     test {
-        useJUnitPlatform {
-            excludeTags("live")
-        }
+        useJUnitPlatform()
+        exclude(liveRouterSpecs)
     }
 
     register<Test>("integrationTest") {
@@ -123,12 +129,14 @@ tasks {
         group = "verification"
         testClassesDirs = sourceSets["test"].output.classesDirs
         classpath = sourceSets["test"].runtimeClasspath
-        useJUnitPlatform {
-            includeTags("live")
-        }
-        onlyIf {
-            System.getenv("RUN_LIVE_ROUTER_TESTS") == "true" &&
-                System.getenv("OPENROUTER_API_KEY")?.isNotBlank() == true
+        useJUnitPlatform()
+        include(liveRouterSpecs)
+        outputs.upToDateWhen { false }
+        doFirst {
+            check(
+                System.getenv("RUN_LIVE_ROUTER_TESTS") == "true" &&
+                    !System.getenv("OPENROUTER_API_KEY").isNullOrBlank(),
+            ) { "liveTest requires RUN_LIVE_ROUTER_TESTS=true and OPENROUTER_API_KEY" }
         }
     }
 

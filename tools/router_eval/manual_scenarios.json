@@ -65,23 +65,23 @@
     "expected": "chat"
   },
   {
-    "id": "manual_skip_no_prefix",
-    "title": "Скорен без ! — не chat",
+    "id": "manual_direct_mention_no_prefix",
+    "title": "Прямое обращение к Скорену без !",
     "steps_in_game": [
       "В чат без !: «скорен ку»"
     ],
     "acceptance": [
-      "Router skip (chat_allowed=false)",
-      "Chat-агент не отвечает"
+      "Router chat (chat_allowed=true)",
+      "Скорен отвечает на обращение"
     ],
     "input": {
       "player": "GrocerMC",
       "message": "скорен ку",
       "raw_text": "скорен ку",
       "directed_at_bot": true,
-      "chat_allowed": false
+      "chat_allowed": true
     },
-    "expected": "skip"
+    "expected": "chat"
   },
   {
     "id": "manual_vague_bug_open_ticket_pm",

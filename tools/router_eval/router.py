@@ -1,4 +1,4 @@
-"""Роутер Скорена — same user payload as Kotlin RouterContext.toUserContent()."""
+"""Manual OpenRouter prompt evaluation. The plugin assembles its own context in RouterContext."""
 
 from __future__ import annotations
 
@@ -69,7 +69,7 @@ class RouterInput:
         if self.source == "discord":
             return True
         raw = self.raw_text if self.raw_text is not None else self.message
-        return raw.startswith("!")
+        return raw.startswith("!") or self.directed_at_bot or self.reply_to_bot or self.continuation_with_bot
 
     def to_user_content(self) -> str:
         parts: list[str] = [
@@ -78,9 +78,9 @@ class RouterInput:
         if self.server:
             parts.append(f"server={self.server}")
         parts.append(f"message={self.message}")
-        parts.append(f"directed_at_bot={self.directed_at_bot}")
-        parts.append(f"reply_to_bot={self.reply_to_bot}")
-        parts.append(f"continuation_with_bot={self.continuation_with_bot}")
+        parts.append(f"directed_at_bot={str(self.directed_at_bot).lower()}")
+        parts.append(f"reply_to_bot={str(self.reply_to_bot).lower()}")
+        parts.append(f"continuation_with_bot={str(self.continuation_with_bot).lower()}")
         parts.append(
             f"seconds_since_bot={self.seconds_since_bot if self.seconds_since_bot is not None else 'null'}",
         )
@@ -88,10 +88,11 @@ class RouterInput:
             f"reply_to_player={self.reply_to_player if self.reply_to_player else 'null'}",
         )
         parts.append(f"source={self.source}")
-        parts.append(f"chat_allowed={self.resolved_chat_allowed()}")
+        parts.append(f"chat_allowed={str(self.resolved_chat_allowed()).lower()}")
         parts.append("")
         if self.active_bug_survey:
             parts.append("active_bug_survey=true")
+            parts.append(f"survey_primary={self.player}")
             if self.survey_ticket:
                 parts.append(f"survey_ticket={self.survey_ticket}")
             if self.survey_topic:
@@ -137,7 +138,12 @@ class RouterResult:
 
     @property
     def ok(self) -> bool:
-        return self.intent in VALID_INTENTS and self.raw.strip() != ""
+        return (
+            self.intent in VALID_INTENTS
+            and self.model != "heuristic"
+            and self.reason not in {"parse_failed", "empty response", "partial_json"}
+            and bool(self.raw.strip())
+        )
 
 
 def parse_router_json(raw: str) -> RouterResult:
@@ -166,13 +172,15 @@ def parse_router_json(raw: str) -> RouterResult:
             raw=raw,
         )
 
-    intent_raw = str(data.get("intent", "skip")).strip().lower()
+    if not isinstance(data, dict):
+        raise ValueError("router response must be an object")
+    intent_raw = str(data.get("intent", "")).strip().lower()
     if intent_raw in {"bug_new", "bug_followup"}:
         intent: Intent = "bug"
     elif intent_raw in VALID_INTENTS:
         intent = intent_raw
     else:
-        intent = "skip"
+        raise ValueError(f"Unknown router intent: {intent_raw!r}")
 
     confidence = float(data.get("confidence", 0.5))
     confidence = max(0.0, min(1.0, confidence))
@@ -307,7 +315,7 @@ def classify(
         timeout_sec=timeout_sec,
         max_tokens=max_tokens,
     )
-    if first.raw.strip() and first.reason not in {"empty response", "parse_failed"}:
+    if first.ok:
         return first
 
     second = _openrouter_complete(
@@ -319,10 +327,16 @@ def classify(
         timeout_sec=timeout_sec,
         max_tokens=max_tokens,
     )
-    if second.raw.strip() and second.reason not in {"empty response", "parse_failed"}:
+    if second.ok:
         return second
 
     return apply_heuristic_fallback(input, second)
+
+
+def _route_line(route: str | dict[str, Any]) -> str:
+    if isinstance(route, str):
+        return route  # Handwritten scenarios may supply a complete history line.
+    return f"{route['time']} {route['intent']} conf={route['confidence']:.2f} «{route['message']}»"
 
 
 def router_input_from_dict(data: dict[str, Any]) -> RouterInput:
@@ -344,7 +358,7 @@ def router_input_from_dict(data: dict[str, Any]) -> RouterInput:
         open_ticket_server=data.get("open_ticket_server"),
         recent_chat=list(data.get("recent_chat", [])),
         recent_open_tickets=list(data.get("recent_open_tickets", [])),
-        recent_routes=list(data.get("recent_routes", [])),
+        recent_routes=[_route_line(route) for route in data.get("recent_routes", [])],
         active_bug_survey=bool(data.get("active_bug_survey", False)),
         survey_ticket=data.get("survey_ticket"),
         survey_topic=data.get("survey_topic"),

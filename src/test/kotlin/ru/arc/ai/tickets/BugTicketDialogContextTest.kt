@@ -19,6 +19,26 @@ class BugTicketDialogContextTest : FreeSpec({
         text shouldContain "скорен (личка)"
     }
 
+    "a witness reply appears once alongside the original question and the other player's report" {
+        val dialog =
+            listOf(
+                "игрок: помогитя баг",
+                "скорен (глобал): у кого кокос не растёт?",
+                "игрок: Koxae: да на survival",
+                "игрок: yarostuf: у меня тоже",
+            )
+        val text =
+            BugTicketDialogContext.enrichAppend(
+                agentText = "Проблему подтвердили ещё два игрока",
+                dialog = dialog.joinToString("\n"),
+                triggerMessage = "yarostuf: у меня тоже",
+                reporter = "GrocerMC",
+            )
+
+        text.lines().first() shouldBe dialog.last()
+        for (line in dialog) text.lines().count { it == line } shouldBe 1
+    }
+
     "enrichAppend falls back to agent text only" {
         val text =
             BugTicketDialogContext.enrichAppend(
