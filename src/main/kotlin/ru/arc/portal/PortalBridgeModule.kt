@@ -52,37 +52,31 @@ object PortalBridgeModule : PluginModule {
                     }
                 service.publishPresence(System.currentTimeMillis(), players)
             }
-            scope.runTimerAsync(0, config.identityIntervalTicks) {
+            val identityToken = scope.token()
+            scope.runTimerAsync(identityToken, 0, config.identityIntervalTicks) {
                 val capturedAt = System.currentTimeMillis()
-                Velocity.discordBot?.identitySnapshot()?.let { links ->
+                Velocity.discordBot?.let { bot ->
+                    val snapshot = bot.identitySnapshot() ?: return@let
                     service.publishIdentitySnapshot(
                         PortalIdentityProvider.DISCORD,
                         capturedAt,
-                        links.map { link ->
-                            PortalExternalIdentity(
-                                providerUserId = link.discordUserId,
-                                minecraftUuid = link.playerUuid,
-                                minecraftName = link.playerName,
-                                linkedAt = link.linkedAt,
-                                updatedAt = link.updatedAt,
-                            )
-                        },
+                        snapshot,
+                        acceptSignups = if (bot.isVerificationEnabled()) { signups ->
+                            if (scope.isCurrent(identityToken) && Velocity.discordBot === bot) bot.importPortalSignups(signups)
+                            else null
+                        } else null,
                     )
                 }
-                Velocity.telegramBot?.identitySnapshot()?.let { links ->
+                Velocity.telegramBot?.let { bot ->
+                    val snapshot = bot.identitySnapshot() ?: return@let
                     service.publishIdentitySnapshot(
                         PortalIdentityProvider.TELEGRAM,
                         capturedAt,
-                        links.map { link ->
-                            PortalExternalIdentity(
-                                providerUserId = link.telegramUserId.toString(),
-                                minecraftUuid = link.playerUuid,
-                                minecraftName = link.playerName,
-                                linkedAt = link.linkedAt,
-                                updatedAt = link.updatedAt,
-                            )
-                        },
-                    )
+                        snapshot,
+                    ) { signups ->
+                        if (scope.isCurrent(identityToken) && Velocity.telegramBot === bot) bot.importPortalSignups(signups)
+                        else null
+                    }
                 }
             }
             scope.runTimerAsync(0, config.outboundPollIntervalTicks) {

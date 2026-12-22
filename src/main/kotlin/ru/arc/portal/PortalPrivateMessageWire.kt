@@ -76,31 +76,31 @@ internal fun decodePortalPrivateBatch(body: String): List<PortalPrivateMessage> 
         val row = entry.asJsonObject
         val id = row.positiveInteger("id")
         require(ids.add(id))
-        val uuid = row.string("senderUuid")
+        val uuid = row.portalString("senderUuid")
         val senderUuid = UUID.fromString(uuid)
         require(senderUuid.toString().equals(uuid, ignoreCase = true))
-        val content = row.string("content")
+        val content = row.portalString("content")
         require(content.isNotBlank() && content.none { it.isISOControl() || it == '\u2028' || it == '\u2029' })
         require(content.codePoints().noneMatch { it in 0xD800..0xDFFF })
         PortalPrivateMessage(
             id = id,
             senderUuid = senderUuid,
-            senderName = name(row.string("senderName")),
-            recipient = name(row.string("recipient")),
+            senderName = portalPlayerName(row.portalString("senderName")),
+            recipient = portalPlayerName(row.portalString("recipient")),
             content = content,
             expiresAt = row.positiveInteger("expiresAt"),
         )
     }
 }
 
-private fun JsonObject.string(field: String): String =
+internal fun JsonObject.portalString(field: String): String =
     getAsJsonPrimitive(field).also { require(it.isString) }.asString
 
-private fun JsonObject.positiveInteger(field: String): Long =
+internal fun JsonObject.positiveInteger(field: String): Long =
     getAsJsonPrimitive(field).also { require(it.isNumber) }.asBigDecimal.longValueExact()
         .also { require(it in 1..MAX_SAFE_WIRE_INTEGER) }
 
-private fun name(value: String): NetworkPlayerName {
+internal fun portalPlayerName(value: String): NetworkPlayerName {
     require(value.length >= 3)
     return NetworkPlayerName.of(value, javaNamePolicy)
 }
@@ -109,7 +109,7 @@ private const val PROTOCOL_VERSION = 1
 private const val REQUEST_FRAME = 1
 private const val RECEIPT_FRAME = 2
 private const val RECEIPT_BYTES = 27
-private const val MAX_SAFE_WIRE_INTEGER = 9_007_199_254_740_991L
+internal const val MAX_SAFE_WIRE_INTEGER = 9_007_199_254_740_991L
 private val javaNamePolicy = NetworkPlayerNamePolicy(bedrockPrefixes = emptySet())
 private val batchCodec = BoundedJsonCodec(
     Common.gson,

@@ -1,6 +1,11 @@
 package ru.arc.telegram
 
 import org.slf4j.LoggerFactory
+import ru.arc.portal.PortalExternalIdentity
+import ru.arc.portal.PortalIdentitySnapshot
+import ru.arc.portal.PortalSignupBatch
+import ru.arc.portal.PortalSignupResult
+import ru.arc.portal.recordUnlink
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -112,7 +117,9 @@ class TelegramIdentityService internal constructor(
                 ?: return@mutate TelegramUnlinkResult.NotLinked
             state.links.remove(link)
             state.challenges.removeIf { it.playerUuid == link.playerUuid }
-            audit(state, clock(), "unlink", "minecraft", link.playerUuid, link.playerName, link.telegramUserId)
+            val now = clock()
+            state.signupReceipts.recordUnlink(link.playerUuid, link.telegramUserId.toString(), now)
+            audit(state, now, "unlink", "minecraft", link.playerUuid, link.playerName, link.telegramUserId)
             TelegramUnlinkResult.Unlinked(link.toDomain())
         } }
 
@@ -122,7 +129,9 @@ class TelegramIdentityService internal constructor(
                 ?: return@mutate TelegramUnlinkResult.NotLinked
             state.links.remove(link)
             state.challenges.removeIf { it.playerUuid == link.playerUuid }
-            audit(state, clock(), "unlink", "telegram", link.playerUuid, link.playerName, telegramUserId)
+            val now = clock()
+            state.signupReceipts.recordUnlink(link.playerUuid, link.telegramUserId.toString(), now)
+            audit(state, now, "unlink", "telegram", link.playerUuid, link.playerName, telegramUserId)
             TelegramUnlinkResult.Unlinked(link.toDomain())
         } }
 
@@ -136,6 +145,41 @@ class TelegramIdentityService internal constructor(
 
     fun allLinks(): List<TelegramIdentityLink> =
         safely(emptyList()) { store.read { state -> state.links.map { it.toDomain() } } }
+
+    internal fun portalSnapshot(): PortalIdentitySnapshot? = safely(null) {
+        store.read { state ->
+            PortalIdentitySnapshot(state.portalLinks(), state.signupReceipts)
+        }
+    }
+
+    internal fun importPortalSignups(batch: PortalSignupBatch): PortalSignupResult? = safely(null) {
+        store.mutate(commit = { it.changed }) { state ->
+            val now = clock()
+            val unlinks = state.audit.filter { it.event == "unlink" }
+            batch.apply(state.portalLinks(), state.signupReceipts, now, revokedAt = { signup ->
+                unlinks.asSequence().filter {
+                    it.timestamp >= signup.linkedAt &&
+                        (it.playerUuid == signup.minecraftUuid.toString() || it.telegramUserId?.toString() == signup.providerUserId)
+                }.maxOfOrNull { it.timestamp }
+            }) { signup ->
+                val uuid = signup.minecraftUuid.toString()
+                val userId = signup.providerUserId.toLong()
+                state.links += StoredTelegramIdentityLink(
+                    playerUuid = uuid,
+                    playerName = signup.minecraftName,
+                    telegramUserId = userId,
+                    telegramDisplayName = signup.minecraftName,
+                    linkedAt = signup.linkedAt,
+                    updatedAt = signup.updatedAt,
+                )
+                audit(state, now, "portal-signup", "linked", uuid, signup.minecraftName, userId)
+            }
+        }
+    }
+
+    private fun StoredTelegramIdentityState.portalLinks() = links.map {
+        PortalExternalIdentity(it.telegramUserId.toString(), UUID.fromString(it.playerUuid), it.playerName, it.linkedAt, it.updatedAt)
+    }
 
     fun findByTelegramUsername(username: String): TelegramIdentityLink? {
         val normalized = normalizeUsername(username) ?: return null

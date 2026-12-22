@@ -3,6 +3,9 @@ package ru.arc.discord
 import com.google.gson.Gson
 import org.slf4j.LoggerFactory
 import ru.arc.Common
+import ru.arc.portal.PortalIdentityProvider
+import ru.arc.portal.PortalSignupReceipt
+import ru.arc.portal.validateReceipts
 import java.nio.channels.FileChannel
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -53,11 +56,12 @@ internal class DiscordIdentityStore(
             block(state.copyDeep())
         }
 
-    fun <T> mutate(block: (DiscordIdentityState) -> T): T =
+    fun <T> mutate(commit: (T) -> Boolean = { true }, block: (DiscordIdentityState) -> T): T =
         lock.withLock {
             ensureAvailable()
             val candidate = state.copyDeep()
             val result = block(candidate)
+            if (!commit(result)) return@withLock result
             candidate.validate()
             persist(candidate)
             state = candidate
@@ -141,6 +145,7 @@ internal class DiscordIdentityState {
     var challenges: MutableList<StoredDiscordChallenge> = mutableListOf()
     var issueRates: MutableList<StoredRateWindow> = mutableListOf()
     var attemptRates: MutableList<StoredRateWindow> = mutableListOf()
+    var signupReceipts: MutableList<PortalSignupReceipt> = mutableListOf()
     var audit: MutableList<StoredDiscordIdentityAudit> = mutableListOf()
 
     fun normalizeCollections() {
@@ -152,6 +157,7 @@ internal class DiscordIdentityState {
     }
 
     fun validate() {
+        signupReceipts.validateReceipts(PortalIdentityProvider.DISCORD)
         require(links.map { it.playerUuid }.toSet().size == links.size) { "duplicate Minecraft identity" }
         require(links.map { it.discordUserId }.toSet().size == links.size) { "duplicate Discord identity" }
         links.forEach { link ->
@@ -191,6 +197,7 @@ internal class DiscordIdentityState {
             copy.challenges = challenges.mapTo(mutableListOf(), StoredDiscordChallenge::copy)
             copy.issueRates = issueRates.mapTo(mutableListOf(), StoredRateWindow::copy)
             copy.attemptRates = attemptRates.mapTo(mutableListOf(), StoredRateWindow::copy)
+            copy.signupReceipts = signupReceipts.toMutableList()
             copy.audit = audit.mapTo(mutableListOf(), StoredDiscordIdentityAudit::copy)
         }
 

@@ -20,9 +20,27 @@ required local sinks accepted it. A lost acknowledgement can cause an
 at-least-once duplicate after recovery; it cannot silently mark an undelivered
 message complete.
 
-The portal does not create a second Minecraft link. A website OAuth/OIDC login
-resolves the provider's stable user id against the mirrored ProxyARC snapshot.
-If no link exists, the player must complete the normal in-game `/verify` flow.
+Existing players link Discord or Telegram through the usual in-game `/verify`
+flow. For a new LimboAuth account created with OAuth/OIDC on the website, the
+same authenticated `POST /api/v1/integrations/identities` can also import the
+verified pair into the corresponding bot store. An active handler sends
+`acceptSignups: true`. An applied response may contain up to 32 `signups` in
+the identity row format. Older responses containing just `applied` still work.
+
+ProxyARC checks the provider ID and the offline UUID of the exact registration
+name, then commits new pairs under the same lock as verification and unlink.
+Existing provider IDs, Minecraft UUIDs and names are never reassigned. The next
+ordinary snapshot confirms the stored pair. Each bot keeps up to 32 unconfirmed
+receipts in its existing identity file. Older files start with no receipts.
+Unlink or recovery before confirmation marks that receipt for delivery as
+`signupRevocations` with `providerUserId`, `minecraftUuid` and `unlinkedAt`.
+The same rule applies if a matching in-game verification raced the first offer.
+A prior unlink found in the audit supplies its original time. A conflicting
+local account or name cancels only the proposed pair at the time of detection.
+Receipts survive audit rotation. Only an applied snapshot with a `signups`
+array can retire the receipts it sent. At 10,000 links, further signups wait for
+room in a complete snapshot. Import sends no message and leaves Discord roles
+to the usual reconciliation process.
 
 Configure `modules/portal-bridge.yml` with the public portal base URL and the
 same secret as `PORTAL_BRIDGE_TOKEN`. Prefer the `PORTAL_BRIDGE_TOKEN`

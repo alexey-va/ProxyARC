@@ -1,6 +1,11 @@
 package ru.arc.discord
 
 import org.slf4j.LoggerFactory
+import ru.arc.portal.PortalExternalIdentity
+import ru.arc.portal.PortalIdentitySnapshot
+import ru.arc.portal.PortalSignupBatch
+import ru.arc.portal.PortalSignupResult
+import ru.arc.portal.recordUnlink
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -130,6 +135,7 @@ internal class DiscordIdentityService(
                     return@mutate DiscordRecoveryCompletionResult.Conflict
                 }
                 val previous = current.toDomain()
+                state.signupReceipts.recordUnlink(current.playerUuid, current.discordUserId, now)
                 current.discordUserId = newDiscordUserId
                 current.playerName = challenge.playerName
                 current.updatedAt = now
@@ -194,6 +200,7 @@ internal class DiscordIdentityService(
                 }
                 val previous = stored.toDomain()
                 state.links.remove(stored)
+                state.signupReceipts.recordUnlink(stored.playerUuid, stored.discordUserId, now)
                 state.challenges.removeIf { it.playerUuid == stored.playerUuid }
                 state.issueRates.removeIf { it.key == stored.playerUuid }
                 state.attemptRates.removeIf { it.key == stored.discordUserId }
@@ -241,6 +248,36 @@ internal class DiscordIdentityService(
 
     fun allLinks(): List<DiscordIdentityLink> =
         safely(emptyList()) { store.read { state -> state.links.map { it.toDomain() } } }
+
+    fun portalSnapshot(): PortalIdentitySnapshot? = safely(null) {
+        store.read { state ->
+            PortalIdentitySnapshot(state.portalLinks(), state.signupReceipts)
+        }
+    }
+
+    fun importPortalSignups(batch: PortalSignupBatch): PortalSignupResult? = safely(null) {
+        store.mutate(commit = { it.changed }) { state ->
+            val now = clock()
+            val unlinks = state.audit.filter { it.event == "unlink" || (it.event == "recover" && it.outcome == "completed") }
+            batch.apply(state.portalLinks(), state.signupReceipts, now, revokedAt = { signup ->
+                unlinks.asSequence().filter {
+                    val previousId = if (it.event == "recover") it.previousDiscordUserId else it.discordUserId
+                    it.timestamp >= signup.linkedAt &&
+                        (it.playerUuid == signup.minecraftUuid.toString() || previousId == signup.providerUserId)
+                }.maxOfOrNull { it.timestamp }
+            }) { signup ->
+                val uuid = signup.minecraftUuid.toString()
+                state.links += StoredDiscordIdentityLink(
+                    uuid, signup.minecraftName, signup.providerUserId, signup.linkedAt, signup.updatedAt,
+                )
+                appendAudit(state, now, "portal-signup", "linked", uuid, signup.minecraftName, signup.providerUserId)
+            }
+        }
+    }
+
+    private fun DiscordIdentityState.portalLinks() = links.map {
+        PortalExternalIdentity(it.discordUserId, UUID.fromString(it.playerUuid), it.playerName, it.linkedAt, it.updatedAt)
+    }
 
     fun stats(): DiscordIdentityStats =
         safely(DiscordIdentityStats(false, 0, 0)) { store.stats(clock()) }

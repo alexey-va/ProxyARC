@@ -22,6 +22,9 @@ import ru.arc.ops.DiscordPinsRequest
 import ru.arc.ops.DiscordRoleMutationRequest
 import ru.arc.ops.DiscordSearchRequest
 import ru.arc.ops.DiscordThreadMutationRequest
+import ru.arc.portal.PortalIdentitySnapshot
+import ru.arc.portal.PortalSignupBatch
+import ru.arc.portal.PortalSignupResult
 import ru.arc.velocity.Velocity
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
@@ -392,8 +395,12 @@ class DiscordBot : AutoCloseable, DiscordOpsGateway {
     internal fun findIdentityByDiscordUser(discordUserId: String): DiscordIdentityLink? =
         identities?.findByDiscordUserId(discordUserId)
 
-    internal fun identitySnapshot(): List<DiscordIdentityLink>? =
-        identities?.takeIf { it.isAvailable() }?.allLinks()
+    internal fun identitySnapshot(): PortalIdentitySnapshot? =
+        identities?.takeIf { it.isAvailable() && !executor.isShutdown }?.portalSnapshot()
+
+    @Synchronized
+    internal fun importPortalSignups(batch: PortalSignupBatch): PortalSignupResult? =
+        identities?.takeIf { !executor.isShutdown && isVerificationEnabled() }?.importPortalSignups(batch)
 
     internal fun identityAccountLabel(link: DiscordIdentityLink): String =
         discordAccountLabel(

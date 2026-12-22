@@ -72,6 +72,9 @@ import ru.arc.channelsync.ChannelSyncModule
 import ru.arc.portal.PortalChatChannel
 import ru.arc.portal.PortalChatMessage
 import ru.arc.portal.PortalChatSource
+import ru.arc.portal.PortalIdentitySnapshot
+import ru.arc.portal.PortalSignupBatch
+import ru.arc.portal.PortalSignupResult
 import ru.arc.channelsync.TelegramSyncMessage
 import ru.arc.channelsync.TelegramSyncEntity
 import ru.arc.core.TaskScheduler
@@ -484,8 +487,12 @@ open class TelegramBot(
     internal fun findIdentityByTelegramUsername(username: String): TelegramIdentityLink? =
         identityService?.findByTelegramUsername(username)
 
-    internal fun identitySnapshot(): List<TelegramIdentityLink>? =
-        identityService?.takeIf { config.identityEnabled }?.allLinks()
+    internal fun identitySnapshot(): PortalIdentitySnapshot? =
+        identityService?.takeIf { !closed.get() && config.identityEnabled }?.portalSnapshot()
+
+    @Synchronized
+    internal fun importPortalSignups(batch: PortalSignupBatch): PortalSignupResult? =
+        identityService?.takeIf { !closed.get() && config.identityEnabled }?.importPortalSignups(batch)
 
     internal fun refreshIdentity(
         playerUuid: UUID,
@@ -996,6 +1003,7 @@ open class TelegramBot(
         }
     }
 
+    @Synchronized
     override fun close() {
         closed.set(true)
         connected.set(false)

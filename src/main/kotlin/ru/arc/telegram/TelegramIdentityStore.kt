@@ -2,6 +2,9 @@ package ru.arc.telegram
 
 import com.google.gson.Gson
 import ru.arc.Common
+import ru.arc.portal.PortalIdentityProvider
+import ru.arc.portal.PortalSignupReceipt
+import ru.arc.portal.validateReceipts
 import ru.arc.persistence.AtomicFileStore
 import java.nio.file.Files
 import java.nio.file.Path
@@ -32,9 +35,10 @@ internal class TelegramIdentityStore(
     fun <T> read(block: (StoredTelegramIdentityState) -> T): T = block(state.copyDeep())
 
     @Synchronized
-    fun <T> mutate(block: (StoredTelegramIdentityState) -> T): T {
+    fun <T> mutate(commit: (T) -> Boolean = { true }, block: (StoredTelegramIdentityState) -> T): T {
         val candidate = state.copyDeep()
         val result = block(candidate)
+        if (!commit(result)) return result
         state = store.write(candidate)
         securePermissions()
         return result
@@ -58,9 +62,11 @@ internal class StoredTelegramIdentityState {
     var links: MutableList<StoredTelegramIdentityLink> = mutableListOf()
     var challenges: MutableList<StoredTelegramChallenge> = mutableListOf()
     var rates: MutableList<StoredTelegramRateWindow> = mutableListOf()
+    var signupReceipts: MutableList<PortalSignupReceipt> = mutableListOf()
     var audit: MutableList<StoredTelegramIdentityAudit> = mutableListOf()
 
     fun validate() {
+        signupReceipts.validateReceipts(PortalIdentityProvider.TELEGRAM)
         require(schemaVersion == TelegramIdentityStore.CURRENT_SCHEMA_VERSION) { "unsupported Telegram identity schema" }
         require(links.size <= MAX_LINKS) { "too many Telegram identity links" }
         require(challenges.size <= MAX_CHALLENGES) { "too many Telegram identity challenges" }
@@ -92,6 +98,7 @@ internal class StoredTelegramIdentityState {
             copy.links = links.mapTo(mutableListOf(), StoredTelegramIdentityLink::copy)
             copy.challenges = challenges.mapTo(mutableListOf(), StoredTelegramChallenge::copy)
             copy.rates = rates.mapTo(mutableListOf(), StoredTelegramRateWindow::copy)
+            copy.signupReceipts = signupReceipts.toMutableList()
             copy.audit = audit.mapTo(mutableListOf(), StoredTelegramIdentityAudit::copy)
         }
 

@@ -13,6 +13,7 @@ import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -186,6 +187,7 @@ class PortalBridgeService internal constructor(
     private val inFlight = AtomicInteger(0)
     private val lastWarningAt = AtomicLong(0)
     private val outboundPollInFlight = AtomicBoolean(false)
+    private val identityInFlight = ConcurrentHashMap.newKeySet<PortalIdentityProvider>()
 
     init {
         config.validate()
@@ -233,23 +235,66 @@ class PortalBridgeService internal constructor(
         provider: PortalIdentityProvider,
         capturedAt: Long,
         identities: Collection<PortalExternalIdentity>,
+    ): Boolean = publishIdentitySnapshot(provider, capturedAt, PortalIdentitySnapshot(identities), null)
+
+    /** One exchange per provider, including the durable import. The next ordinary snapshot confirms it. */
+    internal fun publishIdentitySnapshot(
+        provider: PortalIdentityProvider,
+        capturedAt: Long,
+        snapshot: PortalIdentitySnapshot,
+        acceptSignups: ((PortalSignupBatch) -> PortalSignupResult?)?,
     ): Boolean {
-        val payload =
-            mapOf(
-                "provider" to provider.name.lowercase(),
-                "capturedAt" to capturedAt,
-                "identities" to
-                    identities.take(10_000).map { identity ->
-                        mapOf(
-                            "providerUserId" to identity.providerUserId,
-                            "minecraftUuid" to identity.minecraftUuid.toString(),
-                            "minecraftName" to identity.minecraftName,
-                            "linkedAt" to identity.linkedAt,
-                            "updatedAt" to identity.updatedAt,
-                        )
-                    },
-            )
-        return publish("/api/v1/integrations/identities", payload)
+        if (snapshot.identities.size > MAX_PORTAL_IDENTITIES) {
+            warnDegraded(IDENTITIES_PATH, "snapshot-too-large")
+            return false
+        }
+        val payload = buildMap {
+            put("provider", provider.name.lowercase())
+            put("capturedAt", capturedAt)
+            put("identities", snapshot.identities)
+            if (acceptSignups != null) {
+                put("acceptSignups", true)
+                snapshot.signupRevocations.takeIf { it.isNotEmpty() }?.let { put("signupRevocations", it) }
+            }
+        }
+        if (acceptSignups == null) return publish(IDENTITIES_PATH, payload)
+        if (!identityInFlight.add(provider)) return false
+        val exchange = startPublish(IDENTITIES_PATH) {
+            postWithResponse(IDENTITIES_PATH, payload, MAX_SIGNUP_RESPONSE_BYTES).thenApply { response ->
+                if (response.statusCode in 200..299 && !closed.get()) {
+                    receiveSignups(provider, response.body, snapshot.receipts, acceptSignups)
+                }
+                response.statusCode
+            }
+        }
+        if (exchange == null) identityInFlight.remove(provider)
+        else exchange.whenComplete { _, _ -> identityInFlight.remove(provider) }
+        return exchange != null
+    }
+
+    private fun receiveSignups(
+        provider: PortalIdentityProvider,
+        body: String,
+        sent: List<PortalSignupReceipt>,
+        accept: (PortalSignupBatch) -> PortalSignupResult?,
+    ) {
+        val signups = try {
+            decodePortalSignups(provider, body) ?: return
+        } catch (_: Exception) {
+            warnDegraded(IDENTITIES_PATH, "$provider-invalid-response")
+            return
+        }
+        if (signups.isEmpty() && sent.isEmpty()) return
+        // Runs on an HTTP completion worker or the async snapshot task. Shutdown drains an accepted write.
+        val result = synchronized(this) {
+            if (closed.get()) return
+            accept(PortalSignupBatch(signups, sent))
+        }
+        when {
+            result == null -> warnDegraded(IDENTITIES_PATH, "$provider-import-unavailable")
+            result.deferred > 0 -> warnDegraded(IDENTITIES_PATH, "$provider-signup-capacity")
+            result.conflicts > 0 -> warnDegraded(IDENTITIES_PATH, "$provider-signup-conflict")
+        }
     }
 
     /**
@@ -314,12 +359,12 @@ class PortalBridgeService internal constructor(
         ).toCompletableFuture().get(config.requestTimeoutMillis, TimeUnit.MILLISECONDS)
 
     internal fun claimPrivateMessages(): CompletableFuture<PortalHttpResponse> =
-        postPrivate("$PRIVATE_CHAT_PATH/claim", mapOf("limit" to PORTAL_PRIVATE_CLAIM_LIMIT), MAX_PORTAL_PRIVATE_BODY_BYTES)
+        postWithResponse("$PRIVATE_CHAT_PATH/claim", mapOf("limit" to PORTAL_PRIVATE_CLAIM_LIMIT), MAX_PORTAL_PRIVATE_BODY_BYTES)
 
     internal fun acknowledgePrivateMessage(id: Long, state: PortalPrivateMessageState): CompletableFuture<PortalHttpResponse> =
-        postPrivate("$PRIVATE_CHAT_PATH/$id/ack", mapOf("state" to state.wireValue), 1024)
+        postWithResponse("$PRIVATE_CHAT_PATH/$id/ack", mapOf("state" to state.wireValue), 1024)
 
-    private fun postPrivate(path: String, payload: Any, maxResponseBytes: Int): CompletableFuture<PortalHttpResponse> {
+    private fun postWithResponse(path: String, payload: Any, maxResponseBytes: Int): CompletableFuture<PortalHttpResponse> {
         if (closed.get()) return CompletableFuture.failedFuture(IllegalStateException("Portal bridge is closed"))
         return responseTransport.request(
             endpoint = URI.create(config.baseUrl + path),
@@ -332,6 +377,7 @@ class PortalBridgeService internal constructor(
 
     internal fun inFlightCount(): Int = inFlight.get()
 
+    @Synchronized
     override fun close() {
         closed.set(true)
     }
@@ -393,30 +439,34 @@ class PortalBridgeService internal constructor(
     private fun publish(
         path: String,
         payload: Any,
-    ): Boolean {
-        if (closed.get()) return false
+    ): Boolean = startPublish(path) {
+        transport.post(
+            endpoint = URI.create(config.baseUrl + path),
+            bearerToken = config.bridgeToken,
+            jsonBody = gson.toJson(payload),
+            timeoutMillis = config.requestTimeoutMillis,
+        )
+    } != null
+
+    private fun startPublish(path: String, send: () -> CompletionStage<Int>): CompletionStage<Int>? {
+        if (closed.get()) return null
         val active = inFlight.incrementAndGet()
         if (active > config.maxInFlight) {
             inFlight.decrementAndGet()
             warnDegraded(path, "saturated")
-            return false
+            return null
         }
 
         val request =
             try {
-                transport.post(
-                    endpoint = URI.create(config.baseUrl + path),
-                    bearerToken = config.bridgeToken,
-                    jsonBody = gson.toJson(payload),
-                    timeoutMillis = config.requestTimeoutMillis,
-                )
+                send()
             } catch (error: Exception) {
                 inFlight.decrementAndGet()
                 warnDegraded(path, error.javaClass.simpleName)
-                return false
+                return null
             }
 
-        request.whenComplete { status, error ->
+        return request.whenComplete { status, error ->
             inFlight.decrementAndGet()
             when {
                 error != null ->
@@ -425,7 +475,6 @@ class PortalBridgeService internal constructor(
                     warnDegraded(path, "http-$status")
             }
         }
-        return true
     }
 
     private fun warnDegraded(
@@ -473,6 +522,7 @@ class PortalBridgeService internal constructor(
     }
 
     private companion object {
+        const val IDENTITIES_PATH = "/api/v1/integrations/identities"
         const val OUTBOUND_PATH = "/api/v1/integrations/chat/outbox"
         const val SKIN_OUTBOUND_PATH = "/api/v1/integrations/skins/outbox"
         const val MAX_OUTBOUND_MESSAGES = 50
