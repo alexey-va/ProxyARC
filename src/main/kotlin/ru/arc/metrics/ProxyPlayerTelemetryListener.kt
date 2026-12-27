@@ -15,21 +15,34 @@ import ru.arc.product.ProductCommandClassifier
 import ru.arc.telemetry.PlayerTelemetryEvent
 import ru.arc.telemetry.PlayerTelemetryStore
 import ru.arc.velocity.Velocity
+import java.util.IdentityHashMap
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
+
+private val ENTRY_ROUTES = listOf(
+    "mc", "mc1", "play", "mcr", "mm", "gm", "hmc", "hotmc", "inside", "first", "launcher-mc", "launcher-gtnh",
+).associateBy { "$it.rus-crafting.ru" } + ("rus-crafting.ru" to "root")
+
+private fun entryAttributes(player: Player): Map<String, String> {
+    val host = player.virtualHost.orElse(null)?.hostString
+    val route = if (host.isNullOrBlank()) "unknown" else ENTRY_ROUTES[host.removeSuffix(".").lowercase()] ?: "other"
+    return mapOf("entryRoute" to route, "clientProtocol" to player.protocolVersion.protocol.toString())
+}
 
 /** Velocity callbacks snapshot only identifiers and timings; the store owns all blocking work. */
 internal class ProxyPlayerTelemetryListener(private val store: PlayerTelemetryStore, private val qaNames: Set<String>) {
-    private data class Visit(val id: String, val name: String, val started: Long)
-    private val visits = ConcurrentHashMap<UUID, Visit>()
+    private data class Visit(val id: UUID, val name: String, val started: Long, val entry: Map<String, String>)
+
+    // Velocity may disconnect a different Player with the same UUID. Keep visit and pack changes under one lock.
+    private val visits = IdentityHashMap<Player, Visit>()
     private val packs = ResourcePackJourneyClock()
-    @Volatile private var closed = false
+    private var closed = false
 
     @Synchronized fun attach(player: Player, resumed: Boolean) {
-        if (closed) return
-        val previous = visits.putIfAbsent(player.uniqueId, Visit(UUID.randomUUID().toString(), player.username, System.currentTimeMillis()))
-        if (previous != null) return
-        record(player, if (resumed) "connection.resume" else "connection.login", attributes = mapOf("censoredStart" to resumed.toString()))
+        if (closed || !player.isActive || player in visits) return
+        val visit = Visit(UUID.randomUUID(), player.username, System.currentTimeMillis(), entryAttributes(player))
+        visits[player] = visit
+        if (resumed) record(player, "connection.resume", attributes = mapOf("censoredStart" to "true"))
+        else record(player, "connection.login", attributes = visit.entry + ("censoredStart" to "false"))
     }
 
     @Subscribe(async = true)
@@ -58,18 +71,25 @@ internal class ProxyPlayerTelemetryListener(private val store: PlayerTelemetrySt
     }
 
     @Subscribe(order = PostOrder.CUSTOM, priority = Short.MIN_VALUE, async = true)
-    fun onPackSent(event: ServerResourcePackSendEvent) {
+    @Synchronized fun onPackSent(event: ServerResourcePackSendEvent) {
+        if (closed) return
         val player = event.serverConnection.player
         val pack = event.providedResourcePack
-        if (event.result.isAllowed) packs.sent(player.uniqueId, pack.id, System.currentTimeMillis())
+        if (event.result.isAllowed) visits[player]?.let { packs.sent(it.id, pack.id, System.currentTimeMillis()) }
         record(player, "resource_pack.sent", pack.id.toString(), mapOf("allowed" to event.result.isAllowed.toString(),
             "origin" to "backend", "packHash" to pack.hash.hex()))
     }
 
     @Subscribe(async = true)
-    fun onPackStatus(event: PlayerResourcePackStatusEvent) {
+    @Synchronized fun onPackStatus(event: PlayerResourcePackStatusEvent) {
+        if (closed) return
         val id = event.packId ?: event.packInfo?.id
-        val detail = if (id != null) packs.status(event.player.uniqueId, id, event.status.name, System.currentTimeMillis()) else emptyMap()
+        val visit = visits[event.player]
+        val detail = when {
+            id == null -> emptyMap()
+            visit == null -> mapOf("timingBasis" to "unknown")
+            else -> packs.status(visit.id, id, event.status.name, System.currentTimeMillis())
+        }
         record(event.player, "resource_pack.status", id?.toString(), detail + mapOf("status" to event.status.name,
             "packHash" to event.packInfo?.hash.hex()))
     }
@@ -77,33 +97,37 @@ internal class ProxyPlayerTelemetryListener(private val store: PlayerTelemetrySt
     @Subscribe(async = true)
     @Synchronized fun onDisconnect(event: DisconnectEvent) {
         if (closed) return
-        record(event.player, "connection.end", attributes = buildMap {
-            put("reason", "connection_closed")
-            put("loginStatus", event.loginStatus.name)
-            put("censored", "false")
-            visits[event.player.uniqueId]?.let { put("durationMs", (System.currentTimeMillis() - it.started).coerceAtLeast(0).toString()) }
-        })
-        visits.remove(event.player.uniqueId)
-        packs.remove(event.player.uniqueId)
+        val visit = visits.remove(event.player)
+        if (visit != null) packs.remove(visit.id)
+        end(event.player, visit, "connection_closed", event.loginStatus)
     }
 
     @Synchronized fun close(reason: String) {
         if (closed) return
         closed = true
-        visits.forEach { (id, visit) -> offer(id, visit, "connection.end", null,
-            mapOf("reason" to reason, "censored" to "true", "durationMs" to (System.currentTimeMillis() - visit.started).coerceAtLeast(0).toString())) }
+        visits.forEach { (player, visit) -> end(player, visit, reason) }
         visits.clear()
         packs.clear()
     }
 
-    @Synchronized private fun record(player: Player, event: String, subject: String? = null, attributes: Map<String, String> = emptyMap()) {
-        if (!closed) offer(player.uniqueId, visits[player.uniqueId], event, subject, attributes)
+    private fun end(player: Player, visit: Visit?, reason: String, status: DisconnectEvent.LoginStatus? = null) {
+        offer(player, visit, "connection.end", null, buildMap {
+            putAll(visit?.entry ?: entryAttributes(player))
+            put("reason", reason)
+            if (status != null) put("loginStatus", status.name)
+            put("censored", (status == null).toString())
+            if (visit != null) put("durationMs", (System.currentTimeMillis() - visit.started).coerceAtLeast(0).toString())
+        })
     }
 
-    private fun offer(player: UUID, visit: Visit?, event: String, subject: String?, attributes: Map<String, String>) {
+    @Synchronized private fun record(player: Player, event: String, subject: String? = null, attributes: Map<String, String> = emptyMap()) {
+        if (!closed) offer(player, visits[player], event, subject, attributes)
+    }
+
+    private fun offer(player: Player, visit: Visit?, event: String, subject: String?, attributes: Map<String, String>) {
         runCatching { store.offer(PlayerTelemetryEvent(eventId = UUID.randomUUID().toString(), occurredAt = System.currentTimeMillis(),
-            server = Velocity.serverName, playerId = player.toString(), playerName = visit?.name, sessionId = visit?.id,
-            source = "proxy", event = event, subject = subject, qa = visit?.name?.lowercase() in qaNames, attributes = attributes)) }
+            server = Velocity.serverName, playerId = player.uniqueId.toString(), playerName = visit?.name, sessionId = visit?.id?.toString(),
+            source = "proxy", event = event, subject = subject, qa = (visit?.name ?: player.username).lowercase() in qaNames, attributes = attributes)) }
             .onFailure { store.noteCaptureLoss() }
     }
 
@@ -115,12 +139,12 @@ internal class ResourcePackJourneyClock {
     private data class Pack(val sent: Long? = null, val accepted: Long? = null, val downloaded: Long? = null)
     private val pending = mutableMapOf<Pair<UUID, UUID>, Pack>()
 
-    @Synchronized fun sent(player: UUID, pack: UUID, now: Long) {
-        if (pending.size < 4_096 || player to pack in pending) pending[player to pack] = Pack(sent = now)
+    @Synchronized fun sent(visit: UUID, pack: UUID, now: Long) {
+        if (pending.size < 4_096 || visit to pack in pending) pending[visit to pack] = Pack(sent = now)
     }
 
-    @Synchronized fun status(player: UUID, pack: UUID, status: String, now: Long): Map<String, String> {
-        val key = player to pack
+    @Synchronized fun status(visit: UUID, pack: UUID, status: String, now: Long): Map<String, String> {
+        val key = visit to pack
         val previous = pending[key] ?: Pack()
         val current = when (status) {
             "ACCEPTED" -> previous.copy(accepted = previous.accepted ?: now)
@@ -140,6 +164,6 @@ internal class ResourcePackJourneyClock {
             }
         }
     }
-    @Synchronized fun remove(player: UUID) { pending.keys.removeIf { it.first == player } }
+    @Synchronized fun remove(visit: UUID) { pending.keys.removeIf { it.first == visit } }
     @Synchronized fun clear() = pending.clear()
 }
