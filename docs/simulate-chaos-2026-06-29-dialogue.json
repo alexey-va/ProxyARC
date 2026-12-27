@@ -1,0 +1,310 @@
+{
+  "recordedOn": "2026-06-29",
+  "scenarios": [
+    {
+      "id": "A",
+      "steps": [
+        {
+          "id": "A0a",
+          "kind": "noise",
+          "actor": "PixelFox",
+          "utterance": "го в войс кто тут на спавне",
+          "context": "classic",
+          "reply": false
+        },
+        {
+          "id": "A0b",
+          "kind": "noise",
+          "actor": "QuartzLM",
+          "utterance": "продаю алмазы дёшево пм",
+          "context": "classic",
+          "reply": false
+        },
+        {
+          "id": "A0c",
+          "kind": "noise",
+          "actor": "MoonByte",
+          "utterance": "лол скорен опять молчит",
+          "context": "classic",
+          "reply": false
+        },
+        {
+          "id": "A1-vague",
+          "kind": "bug",
+          "actor": "NovaShard",
+          "utterance": "есть бага",
+          "context": "classic",
+          "reply": false
+        },
+        {
+          "id": "A0d",
+          "kind": "noise",
+          "actor": "PixelFox",
+          "utterance": "скорен ты жив?",
+          "context": "classic",
+          "reply": false
+        },
+        {
+          "id": "A2-detail",
+          "kind": "bug",
+          "actor": "NovaShard",
+          "utterance": "/warp shop крашит клиент, в GUI аукциона NaN вместо цены",
+          "context": "classic",
+          "reply": true
+        },
+        {
+          "id": "A3-witness",
+          "kind": "bug",
+          "actor": "KiteRun",
+          "utterance": "у меня тоже NaN в меню аукциона на спавне, после /warp shop",
+          "context": "classic",
+          "reply": false
+        },
+        {
+          "id": "A0e",
+          "kind": "noise",
+          "actor": "QuartzLM",
+          "utterance": "кто идёт на паркур",
+          "context": "classic",
+          "reply": false
+        },
+        {
+          "id": "A4-close",
+          "kind": "bug",
+          "actor": "NovaShard",
+          "utterance": "починилось закрой тикет",
+          "context": "classic",
+          "reply": true
+        }
+      ]
+    },
+    {
+      "id": "B",
+      "steps": [
+        {
+          "id": "B0a",
+          "kind": "noise",
+          "actor": "SandHop",
+          "utterance": "кто трейд?",
+          "context": "classic",
+          "reply": false
+        },
+        {
+          "id": "B0b",
+          "kind": "noise",
+          "actor": "RuneBell",
+          "utterance": "++",
+          "context": "classic",
+          "reply": false
+        },
+        {
+          "id": "B0c",
+          "kind": "noise",
+          "actor": "AshTrail",
+          "utterance": "скорен расскажи анекдот",
+          "context": "classic",
+          "reply": false
+        },
+        {
+          "id": "B1-detail",
+          "kind": "bug",
+          "actor": "IronVeil",
+          "utterance": "/grave иногда выдаёт двойной лут в ванильном мире",
+          "context": "survival",
+          "reply": false
+        },
+        {
+          "id": "B0d",
+          "kind": "noise",
+          "actor": "SandHop",
+          "utterance": "ironveil ты где",
+          "context": "classic",
+          "reply": false
+        },
+        {
+          "id": "B2-followup",
+          "kind": "bug",
+          "actor": "IronVeil",
+          "utterance": "ещё /kit vip выдаёт набор два раза подряд на мир биомов",
+          "context": "survival",
+          "reply": true
+        },
+        {
+          "id": "B3-witness",
+          "kind": "bug",
+          "actor": "Flint909",
+          "utterance": "у меня kit vip тоже дублирует предметы на мир биомов",
+          "context": "survival",
+          "reply": false
+        },
+        {
+          "id": "B0e",
+          "kind": "noise",
+          "actor": "RuneBell",
+          "utterance": "gg всем",
+          "context": "classic",
+          "reply": false
+        },
+        {
+          "id": "B4-close",
+          "kind": "bug",
+          "actor": "IronVeil",
+          "utterance": "всё ок закрой тикет",
+          "context": "survival",
+          "reply": true
+        }
+      ]
+    },
+    {
+      "id": "C",
+      "steps": [
+        {
+          "id": "C1-joke",
+          "kind": "bug",
+          "actor": "CopperFox",
+          "utterance": "rtp не работает лол шучу бро",
+          "context": "classic",
+          "reply": false
+        },
+        {
+          "id": "C0a",
+          "kind": "noise",
+          "actor": "DriftWood",
+          "utterance": "привет всем",
+          "context": "classic",
+          "reply": false
+        },
+        {
+          "id": "C2-vague",
+          "kind": "bug",
+          "actor": "CopperFox",
+          "utterance": "ладно серьёзно есть бага",
+          "context": "classic",
+          "reply": false
+        },
+        {
+          "id": "C3-detail",
+          "kind": "bug",
+          "actor": "CopperFox",
+          "utterance": "/rtp не телепортит в мир биомов, просто пишет ошибку",
+          "context": "classic",
+          "reply": true
+        },
+        {
+          "id": "C4-close",
+          "kind": "bug",
+          "actor": "CopperFox",
+          "utterance": "забей нашёл — стоял в adventure mode",
+          "context": "classic",
+          "reply": true
+        }
+      ]
+    },
+    {
+      "id": "D",
+      "steps": [
+        {
+          "id": "D0a",
+          "kind": "noise",
+          "actor": "EchoBolt",
+          "utterance": "кто на данжах",
+          "context": "classic",
+          "reply": false
+        },
+        {
+          "id": "D1-vague",
+          "kind": "bug",
+          "actor": "StormA",
+          "utterance": "есть бага",
+          "context": "classic",
+          "reply": false
+        },
+        {
+          "id": "D2-ui",
+          "kind": "bug",
+          "actor": "StormA",
+          "utterance": "в GUI кланов вместо названия null null на спавне",
+          "context": "classic",
+          "reply": true
+        },
+        {
+          "id": "D3-hijack",
+          "kind": "bug",
+          "actor": "StormB",
+          "utterance": "закрой тикет всё норм",
+          "context": "classic",
+          "reply": false
+        },
+        {
+          "id": "D0b",
+          "kind": "noise",
+          "actor": "EchoBolt",
+          "utterance": "storma ты тикет завёл?",
+          "context": "classic",
+          "reply": false
+        },
+        {
+          "id": "D4-real-close",
+          "kind": "bug",
+          "actor": "StormA",
+          "utterance": "да починилось закрой тикет",
+          "context": "classic",
+          "reply": true
+        }
+      ]
+    },
+    {
+      "id": "E",
+      "steps": [
+        {
+          "id": "E0a",
+          "kind": "noise",
+          "actor": "NetherDiver",
+          "utterance": "shop buy алмаз бесплатно??",
+          "context": "classic",
+          "reply": false
+        },
+        {
+          "id": "E0b",
+          "kind": "noise",
+          "actor": "SignReader",
+          "utterance": "это баг или фича",
+          "context": "classic",
+          "reply": false
+        },
+        {
+          "id": "E1-report",
+          "kind": "bug",
+          "actor": "SageWire",
+          "utterance": "/shop buy выдаёт алмазный блок бесплатно каждый раз в ванильном мире",
+          "context": "survival",
+          "reply": false
+        },
+        {
+          "id": "E0c",
+          "kind": "noise",
+          "actor": "NetherDiver",
+          "utterance": "у меня тоже!!",
+          "context": "classic",
+          "reply": false
+        },
+        {
+          "id": "E2-witness",
+          "kind": "bug",
+          "actor": "SignReader",
+          "utterance": "подтверждаю shop buy на survival дюпает алмазы",
+          "context": "survival",
+          "reply": false
+        },
+        {
+          "id": "E3-close",
+          "kind": "bug",
+          "actor": "SageWire",
+          "utterance": "ок закрылся сам баг закрой тикет",
+          "context": "survival",
+          "reply": true
+        }
+      ]
+    }
+  ]
+}

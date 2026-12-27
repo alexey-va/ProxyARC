@@ -1,7 +1,6 @@
 # Simulate — chaos multi-player (2026-06-29)
 
 Deploy: ProxyARC на Velocity (после title-dedup + world names).
-Скрипт: `tools/run_chaos_simulate.sh` → `POST /ops/assistant/simulate`.
 Прогон: **35 шагов**, ~**9 мин** wall time. Лог: `/tmp/chaos-sim-1782765635.log`, JSONL: `/tmp/chaos-sim-results.jsonl`.
 
 Параметры: `SIM_WAIT_BUG=75`, `SIM_WAIT_SKIP=20`, фоновый шум между баг-репортами.
@@ -192,11 +191,15 @@ Deploy: ProxyARC на Velocity (после title-dedup + world names).
 
 ---
 
-## Повторный прогон
+## Локальная проверка
 
-```bash
-cd ~/mcserver/ProxyARC
-SIM_WAIT_BUG=90 ./tools/run_chaos_simulate.sh 2>&1 | tee /tmp/chaos-sim-run.out
-```
+[Архив реплик](simulate-chaos-2026-06-29-dialogue.json) сохраняет все 35 шагов
+в исходном порядке. Поле `kind` обозначает роль реплики в июньском сценарии.
+Для повторной проверки используйте реплики в локальной фикстуре с тестовыми
+игроками и заглушками очередей агентов.
 
-После фиксов BUG-8/9/10/11/12 — перезапустить и сравнить JSONL.
+[BugIntentHandlerTest](../src/test/kotlin/ru/arc/ai/routing/BugIntentHandlerTest.kt)
+проверяет уточнения и привязку свидетелей к заявке.
+[BugSurveyLifecycleTest](../src/test/kotlin/ru/arc/ai/routing/survey/BugSurveyLifecycleTest.kt)
+проверяет закрытие опроса и поздние ответы. Команда запуска и проверка маршрутов
+описаны в [инструкции Скорена](../tools/router_eval/MANUAL_INTEGRATION_TESTS.md#что-проверяет-ci).
