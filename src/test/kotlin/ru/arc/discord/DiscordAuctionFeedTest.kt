@@ -51,15 +51,15 @@ class DiscordAuctionFeedTest : FreeSpec({
 
     "large auctions fairly sample sellers in a stable order and retain the full count" {
         val fixture = AuctionFeedFixture()
-        for (size in listOf(26, 48, 200, 237)) {
+        for (size in listOf(26, 48, 200, 237, 1_000, 1_003)) {
             val lots = List(size - 3) { lot(it) } +
-                listOf(lot(400, "Solo"), lot(500, "Second"), lot(501, "Second"))
+                listOf(lot(4000, "Solo"), lot(5000, "Second"), lot(5001, "Second"))
             val original = lots.map { it.copy() }
             val embed = fixture.feed.buildAuctionEmbed(lots)
             embed.title shouldBe "Предметы на аукционе $size"
             embed.fields.size shouldBe MessageEmbed.MAX_FIELD_AMOUNT
             embed.fields.take(5).map { it.name?.trimEnd() } shouldBe
-                listOf("2 x Lot 0", "2 x Lot 400", "2 x Lot 500", "2 x Lot 1", "2 x Lot 501")
+                listOf("2 x Lot 0", "2 x Lot 4000", "2 x Lot 5000", "2 x Lot 1", "2 x Lot 5001")
             embed.fields.map { it.name } shouldBe fixture.feed.buildAuctionEmbed(lots.reversed()).fields.map { it.name }
             embed.footer?.text shouldBe "Показано 25 из $size. Все лоты — в /ah."
             embed.isSendable shouldBe true
