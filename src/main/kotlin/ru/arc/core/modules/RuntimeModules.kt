@@ -64,9 +64,10 @@ object ListenersModule : PluginModule {
             pillory = client
             register(PilloryTransferGuard(server, client::active))
         }
+        val firstJoinData = checkNotNull(Velocity.firstJoinData) { "First-join data is not initialized" }
         val announcementService =
             JoinAnnouncementService(
-                firstJoinData = checkNotNull(Velocity.firstJoinData) { "First-join data is not initialized" },
+                firstJoinData = firstJoinData,
                 messageSource = RedisJoinMessageSource(),
                 sink =
                     VelocityJoinAnnouncementSink(
@@ -78,7 +79,7 @@ object ListenersModule : PluginModule {
                 lifecycle = VelocityProxyLifecycle,
             )
         register(JoinListener(announcementService))
-        register(ChatListener(server))
+        register(ChatListener(firstJoinData))
         register(RestartKickListener())
         register(ConnectionDiagnosticsListener(Velocity.requireLogger(), Velocity.isShuttingDown::get))
         register(CommandVisibilityListener())
