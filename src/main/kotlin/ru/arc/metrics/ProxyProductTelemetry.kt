@@ -51,6 +51,16 @@ private enum class ProxyProductEvent(val label: String) {
     DISCONNECT("disconnect"),
 }
 
+// The v1 vocabulary also contains historical features. Only live features get a meter and new signals.
+private val activeProductFeatures =
+    listOf(
+        ProductFeature.MAIN_MENU, ProductFeature.HELP, ProductFeature.QUESTS, ProductFeature.DUNGEONS,
+        ProductFeature.PARKOUR, ProductFeature.DUELS, ProductFeature.MOUNTS, ProductFeature.TREASURE,
+        ProductFeature.JOBS, ProductFeature.SHOP, ProductFeature.MARKET, ProductFeature.CONTRACTS,
+        ProductFeature.RTP, ProductFeature.HOMES, ProductFeature.LANDS, ProductFeature.AUTOBUILD,
+        ProductFeature.TEAMS, ProductFeature.PLAYER_WARPS, ProductFeature.TRAILS,
+    )
+
 /**
  * Velocity-only ingress for commands and backend transitions that Paper cannot
  * observe. Dynamic roots and server names are sent only through the bounded,
@@ -78,7 +88,7 @@ class ProxyProductTelemetry(
             }
         }.toMap()
     private val featureCounters =
-        ProductFeature.entries.associateWith { feature ->
+        activeProductFeatures.associateWith { feature ->
             Counter.builder("arc_product_proxy_command_features")
                 .description("Product features reached through Velocity-consumed commands")
                 .tag("feature", feature.label)
@@ -106,7 +116,8 @@ class ProxyProductTelemetry(
         val player = ProductPseudonym.of(playerId.toString())
         publish(detail(player, ProductDetailType.COMMAND, root))
         val interest = ProductCommandClassifier.classify(commandLine) ?: return
-        featureCounters.getValue(interest.feature).increment()
+        val meter = featureCounters[interest.feature] ?: return
+        meter.increment()
         if (interest.feature.path != ProductPath.NONE) {
             publish(
                 signal(

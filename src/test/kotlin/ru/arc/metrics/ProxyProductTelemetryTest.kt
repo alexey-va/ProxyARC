@@ -45,6 +45,39 @@ class ProxyProductTelemetryTest :
             decoded.last().feature shouldBe ProductFeature.RTP
         }
 
+        "keeps command details but emits no interest or metric for a retired classification" {
+            val now = 1_800_000_000_000L
+            val registry = SimpleMeterRegistry()
+            val redis = InMemoryRedis()
+            val telemetry = ProxyProductTelemetry(registry, ProxyProductConfig(), redis, "proxy", clockMillis = { now })
+            val player = UUID.randomUUID()
+            val meterName = "arc_product_proxy_command_features"
+            val retired = ProductFeature.entries.single { registry.find(meterName).tag("feature", it.label).counter() == null }
+
+            telemetry.command(player, "Player", retired.label)
+            telemetry.command(player, "Player", "/SF help")
+            telemetry.command(player, "Player", "shop")
+
+            val gson = Gson()
+            val signals =
+                redis.getPublishedMessages()
+                    .map { requireNotNull(ProductWireCodec.decode(it.message, "proxy", now, 35, gson)) }
+            signals.mapNotNull { it.detail?.key } shouldContainExactly listOf(retired.label, "sf", "shop")
+            signals.filter { it.kind != ProductEventKind.DETAIL }.map { it.kind } shouldContainExactly
+                listOf(ProductEventKind.PATH_INTEREST, ProductEventKind.FEATURE_INTEREST)
+            signals.mapNotNull { it.feature } shouldContainExactly listOf(ProductFeature.SHOP)
+            registry.find(meterName).tag("feature", ProductFeature.SHOP.label).counter()!!.count() shouldBeExactly 1.0
+
+            val historical =
+                signals.last().copy(
+                    feature = retired,
+                    path = retired.path,
+                    activity = retired.activity,
+                    systems = setOf(retired.label, ProductFeature.SHOP.label),
+                )
+            ProductWireCodec.decode(ProductWireCodec.encode(historical, gson), "proxy", now, 35, gson) shouldBe historical
+        }
+
         "keeps QA commands out of the product event bus" {
             val registry = SimpleMeterRegistry()
             val redis = InMemoryRedis()
