@@ -70,7 +70,6 @@ internal class CommandVisibilityConfig(
                 "heal",
                 "tangledmaze",
                 "maze",
-                "gravesx",
             )
     }
 }

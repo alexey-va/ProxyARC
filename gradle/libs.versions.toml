@@ -11,7 +11,6 @@ com-github-gypopo-economyshopgui-api = "1.7.1"
 com-github-lonedev6-api-itemsadder = "3.6.1"
 com-github-milkbowl-vaultapi = "1.7"
 com-github-retrooper-packetevents-spigot = "2.5.0"
-com-github-slimefun-slimefun4 = "4.10"
 com-github-stefvanschie-inventoryframework-if = "0.12.0"
 com-github-ulrichbr-uclans-api = "8.6.0"
 com-github-zrips-cmilib = "1.4.7.4"
@@ -59,7 +58,6 @@ com-github-gypopo-economyshopgui-api = { module = "com.github.Gypopo:EconomyShop
 com-github-lonedev6-api-itemsadder = { module = "com.github.LoneDev6:api-itemsadder", version.ref = "com-github-lonedev6-api-itemsadder" }
 com-github-milkbowl-vaultapi = { module = "com.github.MilkBowl:VaultAPI", version.ref = "com-github-milkbowl-vaultapi" }
 com-github-retrooper-packetevents-spigot = { module = "com.github.retrooper:packetevents-spigot", version.ref = "com-github-retrooper-packetevents-spigot" }
-com-github-slimefun-slimefun4 = { module = "com.github.Slimefun:Slimefun4", version.ref = "com-github-slimefun-slimefun4" }
 com-github-stefvanschie-inventoryframework-if = { module = "com.github.stefvanschie.inventoryframework:IF", version.ref = "com-github-stefvanschie-inventoryframework-if" }
 com-github-zrips-cmilib = { module = "com.github.Zrips:CMILib", version.ref = "com-github-zrips-cmilib" }
 com-github-zrips-jobs = { module = "com.github.Zrips:Jobs", version.ref = "com-github-zrips-jobs" }

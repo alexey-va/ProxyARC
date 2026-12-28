@@ -16,7 +16,7 @@ hidden-roots:
   - "lbans"
 
   # Технические корни, которые владелец решил убрать из подсказок игроков.
-  # Игровые arc/builder/cmi/hack и выбранные Slimefun-addon команды остаются.
+  # Игровые команды arc, builder, cmi и hack остаются.
   - "br"
   - "brush"
   - "desel"
@@ -41,4 +41,3 @@ hidden-roots:
   - "heal"
   - "tangledmaze"
   - "maze"
-  - "gravesx"

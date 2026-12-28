@@ -67,7 +67,7 @@ class PortalPrivateMessagesTest : FreeSpec({
             { Fixture(permitted = { CompletableFuture.failedFuture(IllegalStateException()) }) },
             { Fixture(restricted = { _, _ -> true }) },
             { Fixture(restricted = { _, _ -> throw IllegalStateException() }) },
-            { Fixture(backend = "slimefun") },
+            { Fixture(backend = "unlisted-backend") },
             { Fixture(recipientName = "Recipient2") },
             { Fixture(recipientIsCurrent = false) },
             { Fixture(isolateRecipient = true) },

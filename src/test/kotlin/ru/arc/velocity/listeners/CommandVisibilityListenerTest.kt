@@ -70,7 +70,6 @@ class CommandVisibilityListenerTest :
                     "heal",
                     "tangledmaze",
                     "maze",
-                    "gravesx",
                 ),
             ) shouldBe true
             hidden.intersect(
@@ -79,10 +78,7 @@ class CommandVisibilityListenerTest :
                     "builder",
                     "cmi",
                     "hack",
-                    "infinityexpansion",
-                    "geneticchickengineering",
-                    "foxymachines",
-                    "emctech",
+                    "graves",
                 ),
             ) shouldBe emptySet()
         }
