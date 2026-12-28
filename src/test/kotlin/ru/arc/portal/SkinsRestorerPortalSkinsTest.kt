@@ -16,6 +16,7 @@ import net.skinsrestorer.api.property.SkinVariant
 import net.skinsrestorer.api.storage.PlayerStorage
 import net.skinsrestorer.api.storage.SkinStorage
 import org.slf4j.Logger
+import ru.arc.skins.SkinSelection
 import java.util.Base64
 import java.util.Optional
 import java.util.UUID
@@ -35,6 +36,13 @@ class SkinsRestorerPortalSkinsTest : FreeSpec({
         game.deliver().status shouldBe PortalSkinStatus.APPLIED
         game.signCalls shouldBe 1
         verify(exactly = 1) { game.applier.applySkin(current, CLASSIC) }
+    }
+
+    "an overlapping wardrobe commit cannot be overwritten by the cabinet" {
+        val game = GameSkins()
+        SkinSelection.commit(UPLOAD.uuid, PortalSkinStatus.FAILED) { game.deliver().status } shouldBe PortalSkinStatus.CONFLICT
+        game.selected shouldBe null
+        verify(exactly = 0) { game.players.setSkinIdOfPlayer(any(), any()) }
     }
 
     "a player can change the game skin while MineSkin is signing and the newer selection wins" {

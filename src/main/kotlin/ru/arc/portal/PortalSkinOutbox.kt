@@ -4,16 +4,14 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import org.slf4j.Logger
-import java.nio.ByteBuffer
+import ru.arc.skins.MAX_SKIN_BYTES
+import ru.arc.skins.validSkinPng
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
-private const val MAX_SKIN_BYTES = 64 * 1024
 private const val MAX_SKIN_BATCH = 4
 private const val SKIN_RETRY_DELAY_MILLIS = 30_000L
-private val PNG_SIGNATURE = 0x89504e470d0a1a0auL.toLong()
-private const val PNG_IHDR = 0x49484452
 internal const val MAX_SKIN_OUTBOX_RESPONSE_BYTES = 384 * 1024
 
 internal enum class PortalSkinModel(val wireValue: String) {
@@ -160,14 +158,8 @@ private fun decodeSkinChange(row: JsonObject): PortalSkinChange {
         val base64 = png.strictString()
         require(base64.length in 4..((MAX_SKIN_BYTES + 2) / 3 * 4))
         val bytes = Base64.getDecoder().decode(base64)
-        require(bytes.size <= MAX_SKIN_BYTES && Base64.getEncoder().encodeToString(bytes) == base64)
-        require(bytes.size >= 33)
-        val header = ByteBuffer.wrap(bytes)
-        require(header.long == PNG_SIGNATURE)
-        require(header.int == 13 && header.int == PNG_IHDR)
-        val width = header.int
-        val height = header.int
-        require(width == 64 && (height == 64 || height == 32 && variant == PortalSkinModel.CLASSIC))
+        require(Base64.getEncoder().encodeToString(bytes) == base64)
+        require(validSkinPng(bytes, allowLegacy = variant == PortalSkinModel.CLASSIC))
         PortalSkinChange.Upload(bytes, variant)
     } catch (_: IllegalArgumentException) {
         PortalSkinChange.Invalid

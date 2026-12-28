@@ -76,7 +76,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 @Plugin(
     id = "proxyarc",
     name = "ProxyARC",
-    version = "1.0.39",
+    version = "1.0.40",
     dependencies = [
         Dependency(id = "tab", optional = true),
         Dependency(id = "skinsrestorer", optional = true),
@@ -150,6 +150,8 @@ class Velocity @Inject constructor(
             FirstJoinModule,
             RtpModule,
             DungeonPartyModule,
+            ru.arc.skins.WardrobeSkinModule,
+            ru.arc.images.ImageRelayModule,
             PlayerActivityModule,
             PlayerListModule,
             JoinMessageCatalogModule,

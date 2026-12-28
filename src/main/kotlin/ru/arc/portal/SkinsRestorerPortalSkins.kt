@@ -9,6 +9,7 @@ import net.skinsrestorer.api.property.SkinProperty
 import net.skinsrestorer.api.property.SkinType
 import net.skinsrestorer.api.property.SkinVariant
 import org.slf4j.Logger
+import ru.arc.skins.SkinSelection
 import java.util.Base64
 import java.util.UUID
 
@@ -72,13 +73,16 @@ internal class SkinsRestorerPortalSkins(
             skins.setCustomSkinData(target.identifier, property)
             if (skins.getSkinDataByIdentifier(target).orElse(null) != property) return null
             if (!isPending()) return null
-            if (players.getSkinIdOfPlayer(job.uuid).orElse(null) != selected) return PortalSkinAck(PortalSkinStatus.CONFLICT)
         }
 
-        players.setSkinIdOfPlayer(job.uuid, target)
-        if (players.getSkinIdOfPlayer(job.uuid).orElse(null) != target) return null
-        refreshIfOnline(api, job.uuid, target, property)
-        return PortalSkinAck(PortalSkinStatus.APPLIED, texture)
+        val conflict = PortalSkinAck(PortalSkinStatus.CONFLICT)
+        return SkinSelection.commit(job.uuid, conflict) {
+            if (players.getSkinIdOfPlayer(job.uuid).orElse(null) != selected) return@commit conflict
+            players.setSkinIdOfPlayer(job.uuid, target)
+            if (players.getSkinIdOfPlayer(job.uuid).orElse(null) != target) return@commit null
+            refreshIfOnline(api, job.uuid, target, property)
+            PortalSkinAck(PortalSkinStatus.APPLIED, texture)
+        }
     }
 
     private fun reset(
@@ -100,12 +104,15 @@ internal class SkinsRestorerPortalSkins(
         val authorized = authorize(uuid, RESET_PERMISSIONS) ?: return null
         if (!authorized) return PortalSkinAck(PortalSkinStatus.FORBIDDEN)
         if (!isPending()) return null
-        if (players.getSkinIdOfPlayer(uuid).orElse(null) != selected) return PortalSkinAck(PortalSkinStatus.CONFLICT)
 
-        players.removeSkinIdOfPlayer(uuid)
-        if (players.getSkinIdOfPlayer(uuid).isPresent) return null
-        refreshIfOnline(api, uuid, null, null)
-        return PortalSkinAck(PortalSkinStatus.APPLIED)
+        val conflict = PortalSkinAck(PortalSkinStatus.CONFLICT)
+        return SkinSelection.commit(uuid, conflict) {
+            if (players.getSkinIdOfPlayer(uuid).orElse(null) != selected) return@commit conflict
+            players.removeSkinIdOfPlayer(uuid)
+            if (players.getSkinIdOfPlayer(uuid).isPresent) return@commit null
+            refreshIfOnline(api, uuid, null, null)
+            PortalSkinAck(PortalSkinStatus.APPLIED)
+        }
     }
 
     private fun refreshIfOnline(api: SkinsRestorer, uuid: UUID, target: SkinIdentifier?, property: SkinProperty?) {
