@@ -107,36 +107,82 @@ internal class DiscordFeedService(
 
     private fun auctionTitleMatches(title: String?): Boolean {
         if (title == null) return false
-        val template = config.string("auction.title", "Предметы на аукционе")
-        val pattern = template.split("%amount%").joinToString("\\d+") { Regex.escape(it) }
-        return Regex(pattern).matches(title)
+        val configured = config.string("auction.title", AUCTION_TITLE)
+        val current = auctionTitleTemplate(configured)
+        fun matches(template: String): Boolean {
+            val pattern = template.split("%amount%").joinToString("\\d+") { Regex.escape(it) }
+            return Regex(pattern).matches(title)
+        }
+        // A previous card can still have the original unnumbered or nearly full title.
+        return matches(current) || (current != configured && matches(configured))
+    }
+
+    private fun auctionTitleTemplate(configured: String): String {
+        val template = if ("%amount%" in configured) configured else "$configured (%amount%)"
+        // Keep the title pattern stable when the number of digits changes between updates.
+        return template.takeIf {
+            configured.isNotBlank() && it.replace("%amount%", Int.MAX_VALUE.toString()).length <= MessageEmbed.TITLE_MAX_LENGTH
+        } ?: "$AUCTION_TITLE (%amount%)"
     }
 
     internal fun buildAuctionEmbed(items: List<AuctionItemDto>): MessageEmbed {
-        val builder =
-            EmbedBuilder()
-                .setTitle(
-                    config.string("auction.title", "Предметы на аукционе")
-                        .replace("%amount%", items.size.toString()),
-                ).setColor(Color.GREEN)
+        val title = auctionTitleTemplate(config.string("auction.title", AUCTION_TITLE))
+            .replace("%amount%", items.size.toString())
+        val builder = EmbedBuilder().setTitle(title).setColor(Color.GREEN).setTimestamp(OffsetDateTime.now())
         if (items.isEmpty()) {
-            builder.setDescription(config.string("auction.empty", "Сейчас на аукционе нет активных лотов."))
+            val empty = config.string("auction.empty", "Сейчас на аукционе нет активных лотов.")
+            return builder.setDescription(empty.ellipsize(MessageEmbed.DESCRIPTION_MAX_LENGTH)).build()
         }
-        var rowItems = 0
-        items.forEachIndexed { index, item ->
-            builder.addField(
-                "${item.amount} x ${item.display}\u2003\u2003\u2003",
-                itemDescription(item),
-                true,
-            )
-            rowItems++
-            if (rowItems >= 3 && index < items.lastIndex) {
-                builder.addField("\u200B", "\u200B", false)
-                rowItems = 0
+
+        var remaining = MessageEmbed.EMBED_MAX_LENGTH_BOT - title.length
+        if (items.size <= MessageEmbed.MAX_FIELD_AMOUNT) {
+            val fields = items.map(::auctionField)
+            val length = fields.sumOf { it.textLength() }
+            if (length <= remaining) {
+                val gaps = fields.lastIndex / 3
+                val spaced = fields.size + gaps <= MessageEmbed.MAX_FIELD_AMOUNT && length + gaps * 2 <= remaining
+                fields.forEachIndexed { index, field ->
+                    if (spaced && index > 0 && index % 3 == 0) builder.addField("\u200B", "\u200B", false)
+                    builder.addField(field)
+                }
+                return builder.build()
             }
         }
-        return builder.setTimestamp(OffsetDateTime.now()).build()
+
+        fun footer(shown: Int) = "Показано $shown из ${items.size}. Все лоты — в /ah."
+        for (item in auctionPreview(items)) {
+            val field = auctionField(item)
+            if (field.textLength() + footer(builder.fields.size + 1).length > remaining) break
+            builder.addField(field)
+            remaining -= field.textLength()
+        }
+        return builder.setFooter(footer(builder.fields.size)).build()
     }
+
+    private fun auctionPreview(items: List<AuctionItemDto>): Sequence<AuctionItemDto> {
+        // The snapshot comes from a concurrent map. Break priority ties before taking one lot per seller per round.
+        val sellers = items
+            .sortedWith(compareBy(AuctionItemDto::priority, AuctionItemDto::uuid, AuctionItemDto::seller, AuctionItemDto::display))
+            .groupBy { it.seller.orEmpty().trim().lowercase() }.values
+        return (0 until MessageEmbed.MAX_FIELD_AMOUNT).asSequence()
+            .flatMap { round -> sellers.asSequence().mapNotNull { it.getOrNull(round) } }
+            .take(MessageEmbed.MAX_FIELD_AMOUNT)
+    }
+
+    private fun auctionField(item: AuctionItemDto): MessageEmbed.Field {
+        val name = "${item.amount} x ${item.display}"
+        val padded = if (name.length + 3 <= MessageEmbed.TITLE_MAX_LENGTH) "$name\u2003\u2003\u2003" else name
+        return MessageEmbed.Field(
+            padded.ellipsize(MessageEmbed.TITLE_MAX_LENGTH),
+            itemDescription(item).ellipsize(MessageEmbed.VALUE_MAX_LENGTH),
+            true,
+        )
+    }
+
+    private fun MessageEmbed.Field.textLength(): Int = name.orEmpty().length + value.orEmpty().length
+
+    private fun String.ellipsize(limit: Int): String =
+        if (length <= limit) this else take(limit - 1).dropLastWhile { it.isHighSurrogate() } + "…"
 
     fun refreshPlayerListFromProxy() {
         if (playerListChannel() == null) return
@@ -430,6 +476,7 @@ internal class DiscordFeedService(
 
     companion object {
         private val log = LoggerFactory.getLogger(DiscordFeedService::class.java)
+        private const val AUCTION_TITLE = "Предметы на аукционе"
         private const val PLAYER_LIST_MAX_RETRIES = 5
         private const val PLAYER_LIST_HEARTBEAT_MS = 10 * 60 * 1_000L
 
