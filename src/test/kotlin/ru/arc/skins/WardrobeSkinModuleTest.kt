@@ -23,7 +23,8 @@ class WardrobeSkinModuleTest : StringSpec({
 
     "only exact preset IDs, nicks, direct public HTTPS PNGs and an empty clear value are admitted" {
         fun valid(action: String, value: String) = SkinRequest.decode(payload(action, value))!!.invalid() == null
-        valid("PRESET", "knight") shouldBe true
+        listOf("knight", "mc-cat", "old-wizard", "sandwich").forEach { valid("PRESET", it) shouldBe true }
+        valid("PRESET", "sr-recommendation-knight") shouldBe false
         valid("PRESET", "rc-cabinet-1234") shouldBe false
         valid("NICKNAME", "Alex_23") shouldBe true
         valid("NICKNAME", "abc def") shouldBe false

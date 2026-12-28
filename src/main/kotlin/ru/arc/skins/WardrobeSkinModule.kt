@@ -85,8 +85,27 @@ internal data class SkinRequest(val id: UUID, val action: SkinAction, val value:
 
     companion object {
         private val nickname = Regex("[A-Za-z0-9_]{3,16}")
-        private val presets = setOf("knight", "pirate", "boy-viking", "girl-wizzard", "investigator", "space-suit",
-            "fox", "panda", "capybara", "frog", "pinguin", "polar-bear")
+        private val presets = setOf(
+            "knight", "pirate", "boy-viking", "girl-wizzard", "investigator",
+            "space-suit", "fox", "panda", "capybara", "frog",
+            "pinguin", "polar-bear", "mc-cat", "desert-cat", "cat-with-boots",
+            "dog-meme", "dog-boss", "green-bird", "bear", "angry-bear",
+            "russian-bear", "turtle", "sad-frog", "boy-axolotl", "king-pig",
+            "stylish-pig-king", "pig-with-frog-shit", "boss-chicken", "chicken-boss", "chicken-light-blue-sweater",
+            "blue-creeper", "creeper-boss", "rainbow-slime", "zombie-bot", "villager",
+            "mc-steve", "medival", "old-wizard", "boy-wizzard", "gnome",
+            "vampire", "skull-boy", "girl-jedi", "star-trooper", "police",
+            "incognito", "boy-prizoner", "girl-prizoner", "boy-white-shirt", "boy-black-sweater",
+            "boy-blue-sweater", "girl-brown-sweater", "girl-dark-red", "flower-girl", "girl-emo",
+            "school-girl", "boy-nike", "boy-footballer", "boy-fighting-sport", "older-guy",
+            "frog-girl", "shark-girl", "spider-girl", "anime-girl", "anime-boy",
+            "power-anime-girl", "zenitsu", "rem", "person-white-shirt", "person-black-shirt",
+            "red-steve", "herobrine", "minion", "discord-wumpus", "kermit",
+            "samus", "pokemon", "yoshi-mario", "bluey", "link",
+            "mario", "teemo", "ninja-trurtle", "squidward", "spider-man",
+            "squid-game", "perry", "deadpool", "donald-duck", "tv",
+            "tree", "smily-face", "sandwich",
+        )
 
         // The relay also validates the destination and pins the resolved public IP.
         private fun validUpload(value: String): Boolean {
