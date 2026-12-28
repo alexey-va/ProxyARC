@@ -1,6 +1,7 @@
 package ru.arc.xserver
 
 import org.slf4j.LoggerFactory
+import ru.arc.board.BoardModerator
 import ru.arc.ai.config.LlmModuleConfig
 import ru.arc.ai.llm.OpenRouterLlmClient
 import ru.arc.ai.llm.SimpleChatService
@@ -25,6 +26,7 @@ class NetworkRegistry(
 ) : AutoCloseable {
     private var auctionMessager: AuctionMessager? = null
     private var toolRpcClient: ToolRpcClient? = null
+    private var boardModerator: BoardModerator? = null
     private var npcChatRpcServer: NpcChatRpcServer? = null
     private var npcChatExecutor: ExecutorService? = null
     private var resourcePackHashRefreshListener: ResourcePackHashRefreshListener? = null
@@ -81,6 +83,7 @@ class NetworkRegistry(
             val llmConfig = LlmModuleConfig.load(dataPath, LLM_NETWORK_RESOURCE)
             val llmClient = OpenRouterLlmClient.create(llmConfig)
             Velocity.llmClient = llmClient
+            boardModerator = BoardModerator(redis, llmClient)
 
             val dialogueConfig = NpcDialogueConfig.load(dataPath)
             val dialogueExecutor =
@@ -148,6 +151,8 @@ class NetworkRegistry(
         }
         toolRpcClient = null
 
+        boardModerator?.close()
+        boardModerator = null
         npcChatRpcServer?.close()
         npcChatRpcServer = null
         npcChatExecutor?.shutdownNow()
