@@ -21,6 +21,7 @@ internal data class DiscordIntegrationConfig(
     val recoveryRequestTtlSeconds: Long,
     val linkProtectionDelaySeconds: Long,
     val messages: DiscordIntegrationMessages,
+    val review: DiscordReviewPolicy? = null,
 ) {
     fun validate() {
         if (!enabled) return
@@ -79,6 +80,17 @@ internal data class DiscordIntegrationConfig(
                 recoveryRequestTtlSeconds = config.long("recovery.request-ttl-seconds", 1_800),
                 linkProtectionDelaySeconds = config.long("recovery.link-protection-delay-seconds", 60),
                 messages = DiscordIntegrationMessages(config),
+                review =
+                    snowflakeOrNull("review.channel-id")?.let { channelId ->
+                        DiscordReviewPolicy(
+                            guildId = config.string("guild-id", "none").trim(),
+                            channelId = channelId,
+                            ownerId = requireNotNull(snowflakeOrNull("review.owner-id")),
+                            destinations =
+                                config.stringList("review.other-destinations", emptyList()).toSet() +
+                                    requireNotNull(snowflakeOrNull("channels.announcements")),
+                        )
+                    },
             )
         }
     }

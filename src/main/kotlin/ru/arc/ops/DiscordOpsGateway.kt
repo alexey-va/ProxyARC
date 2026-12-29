@@ -86,6 +86,8 @@ data class DiscordMemberReadRequest(
 enum class DiscordMessageMutation {
     SEND,
     EDIT,
+    REVIEW,
+    REVISE,
     DELETE,
     BULK_DELETE,
     CROSSPOST,
@@ -108,6 +110,8 @@ data class DiscordMessageMutationRequest(
     val allowedUserMentionIds: Set<String> = emptySet(),
     val emoji: String? = null,
     val reason: String? = null,
+    val destinationChannelId: String? = null,
+    val expectedRevision: Int? = null,
 )
 
 data class DiscordEmbedSpec(

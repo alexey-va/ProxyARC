@@ -69,6 +69,7 @@ import java.util.concurrent.TimeUnit
 internal class DiscordOpsAdapter(
     private val jdaProvider: () -> JDA?,
     private val aliasesProvider: () -> Map<String, String>,
+    private val reviews: DiscordReviewService? = null,
 ) : DiscordOpsGateway {
     override fun isReady(): Boolean = jdaProvider() != null
 
@@ -261,7 +262,17 @@ internal class DiscordOpsAdapter(
 
     override fun mutateMessage(request: DiscordMessageMutationRequest): CompletableFuture<Map<String, Any?>> {
         val channel = requireMessageChannel(request.channelId)
+        if (reviews?.owns(request.channelId) == true) {
+            require(request.operation != DiscordMessageMutation.EDIT && request.operation != DiscordMessageMutation.SEND) {
+                "use REVIEW or REVISE in the review inbox"
+            }
+        }
         return when (request.operation) {
+            DiscordMessageMutation.REVIEW, DiscordMessageMutation.REVISE ->
+                requireNotNull(reviews) { "Discord review disabled" }.stage(
+                    request,
+                    ReviewBody(request.content.orEmpty(), request.embeds.orEmpty().map(::buildEmbed)),
+                )
             DiscordMessageMutation.SEND -> sendMessage(channel, request)
             DiscordMessageMutation.EDIT -> editMessage(channel, request)
             DiscordMessageMutation.DELETE -> withMessage(channel, requireMessageId(request)) { message ->
@@ -1093,6 +1104,14 @@ internal class DiscordOpsAdapter(
                 ),
             "contentRaw" to message.contentRaw,
             "contentDisplay" to message.contentDisplay,
+            "review" to
+                if (reviews?.owns(message.channelId) == true && message.author.id == jdaProvider()?.selfUser?.id) {
+                    ReviewVersion.pending(message)?.let {
+                        mapOf("state" to "pending", "revision" to it.revision, "destinationChannelId" to it.destination)
+                    }
+                } else {
+                    null
+                },
             "pinned" to message.isPinned,
             "tts" to message.isTTS,
             "webhook" to message.isWebhookMessage,

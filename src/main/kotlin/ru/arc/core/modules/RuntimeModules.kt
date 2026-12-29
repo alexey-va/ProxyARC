@@ -23,6 +23,7 @@ import ru.arc.velocity.listeners.ChatListener
 import ru.arc.velocity.listeners.CommandVisibilityListener
 import ru.arc.velocity.listeners.ConnectionDiagnosticsListener
 import ru.arc.velocity.listeners.JoinListener
+import ru.arc.velocity.listeners.RequiredResourcePackListener
 import ru.arc.velocity.listeners.RestartKickListener
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -35,6 +36,7 @@ object ListenersModule : PluginModule {
     private var eventsChatIsolation: ArcEventsChatIsolation? = null
     private var ingressSessions: IngressSessions? = null
     private var pillory: PilloryStatusClient? = null
+    private var requiredPack: RequiredResourcePackListener? = null
     private var seatNameTags: AutoCloseable? = null
     private val registeredListeners = mutableListOf<Any>()
 
@@ -79,6 +81,9 @@ object ListenersModule : PluginModule {
                 lifecycle = VelocityProxyLifecycle,
             )
         register(JoinListener(announcementService))
+        val packs = RequiredResourcePackListener(Velocity.requireDataFolder(), Tasks.scheduler, Velocity.requireLogger())
+        requiredPack = packs
+        register(packs)
         register(ChatListener(firstJoinData))
         register(RestartKickListener())
         register(ConnectionDiagnosticsListener(Velocity.requireLogger(), Velocity.isShuttingDown::get))
@@ -101,6 +106,8 @@ object ListenersModule : PluginModule {
         eventsChatIsolation?.clear()
         registeredListeners.forEach { server?.eventManager?.unregisterListener(Velocity.plugin, it) }
         registeredListeners.clear()
+        requiredPack?.close()
+        requiredPack = null
         server?.channelRegistrar?.unregister(ProxyIgnores.channel)
         ProxyIgnores.close()
         ingressSessions?.close()

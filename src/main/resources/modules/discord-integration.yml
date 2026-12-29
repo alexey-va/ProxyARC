@@ -8,6 +8,13 @@ channels:
   alerts: "none"
   announcements: "none"
 
+# Optional private post review. Only this Discord user AND the current guild owner can approve.
+# The announcements channel is the default target. No public send occurs on draft creation.
+review:
+  channel-id: "none"
+  owner-id: "none"
+  other-destinations: []
+
 presence:
   enabled: true
   format: "%online% игроков • play.rus-crafting.ru"

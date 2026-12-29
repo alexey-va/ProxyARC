@@ -255,30 +255,33 @@ internal class DiscordFeedService(
             .replace("%expire%", Utils.formatTime(item.expire - System.currentTimeMillis()))
             .replace("%category%", item.category ?: "")
 
-    private fun buildPlayerListEmbed(snapshot: DiscordNetworkSnapshot): MessageEmbed {
-        val maxPlayers = config.integer("player-list.max-players", 100)
-        val author =
-            config.string("player-list.title", "Игроки на сервере (%amount%/%max%)")
-                .replace("%amount%", snapshot.online.toString())
-                .replace("%max%", maxPlayers.toString())
+    internal fun buildPlayerListEmbed(snapshot: DiscordNetworkSnapshot): MessageEmbed {
+        val names = networkPlayerNames(snapshot)
+        val maxPlayers = config.intOrNull("player-list.max-players") ?: 100
+        val title = config.stringOrNull("player-list.title")
+            ?.takeUnless { it == "Игроки на сервере (%amount%/%max%)" } ?: "Игроки в сети (%amount%/%max%)"
+        val author = title.replace("%amount%", names.size.toString()).replace("%max%", maxPlayers.toString())
         val builder = EmbedBuilder()
             .setColor(Color.GREEN)
-            .setAuthor(author)
-        if (snapshot.players.isEmpty()) {
-            builder.setDescription(config.string("player-list.empty", "Сейчас на серверах никого нет."))
-        } else {
-            val grouped = snapshot.players.groupBy { it.server?.ifBlank { null } ?: "подключение" }.toSortedMap()
-            grouped.forEach { (server, players) ->
-                builder.addField(
-                    config.string("player-list.server-title", "%server% • %amount%")
-                        .replace("%server%", server)
-                        .replace("%amount%", players.size.toString()),
-                    players.joinToString("\n") { it.name }.take(1_024),
-                    true,
-                )
-            }
+            .setAuthor(author.ellipsize(MessageEmbed.AUTHOR_MAX_LENGTH))
+            .setTimestamp(OffsetDateTime.now())
+        if (names.isEmpty()) {
+            val empty = config.stringOrNull("player-list.empty")
+                ?.takeUnless { it == "Сейчас на серверах никого нет." } ?: "Сейчас никто не играет."
+            return builder.setDescription(empty.ellipsize(MessageEmbed.DESCRIPTION_MAX_LENGTH)).build()
         }
-        return builder.setTimestamp(OffsetDateTime.now()).build()
+
+        val description = StringBuilder()
+        for ((index, name) in names.withIndex()) {
+            val player = DiscordTextSafety.markdown(name, name.length)
+            val separator = if (index == 0) "" else ", "
+            if (description.length + separator.length + player.length > MessageEmbed.DESCRIPTION_MAX_LENGTH) {
+                builder.setFooter("Показано $index из ${names.size}.")
+                break
+            }
+            description.append(separator).append(player)
+        }
+        return builder.setDescription(description).build()
     }
 
     private fun publishPlayerList(
@@ -485,10 +488,11 @@ internal class DiscordFeedService(
 
         internal fun joinAuthorUrl(configured: String): String? = configured.trim().takeIf(String::isNotEmpty)
 
+        private fun networkPlayerNames(snapshot: DiscordNetworkSnapshot): Set<String> =
+            snapshot.players.mapTo(sortedSetOf(String.CASE_INSENSITIVE_ORDER)) { it.name }
+
         internal fun networkSignature(snapshot: DiscordNetworkSnapshot): String =
-            snapshot.players
-                .sortedWith(compareBy<DiscordOnlinePlayer> { it.server.orEmpty() }.thenBy { it.name.lowercase() })
-                .joinToString("\n") { "${it.server.orEmpty()}\u0000${it.name}" }
+            networkPlayerNames(snapshot).joinToString("\n")
 
         internal fun shouldUpdatePlayerList(
             signature: String,

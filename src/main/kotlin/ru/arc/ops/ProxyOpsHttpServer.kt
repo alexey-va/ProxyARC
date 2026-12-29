@@ -765,7 +765,8 @@ class ProxyOpsHttpServer(
             respond(exchange, 400, ProxyOpsJson.error("invalid Discord message action"))
             return
         }
-        if (!gateway.isChannelAllowed(request.channelId, cfg.discordAllowedGuildIds, cfg.discordWriteChannelIds)) {
+        val channels = listOfNotNull(request.channelId, request.destinationChannelId)
+        if (channels.any { !gateway.isChannelAllowed(it, cfg.discordAllowedGuildIds, cfg.discordWriteChannelIds) }) {
             respond(exchange, 403, ProxyOpsJson.error("discord-channel-not-allowed"))
             return
         }
@@ -1303,9 +1304,25 @@ class ProxyOpsHttpServer(
                 allowedUserMentionIds = map.stringSet("allowedUserMentionIds"),
                 emoji = map.optionalString("emoji"),
                 reason = map.optionalString("reason"),
+                destinationChannelId = map.optionalString("destinationChannelId"),
+                expectedRevision = map["expectedRevision"] as? Int,
             ).also { request ->
                 require(request.messageIds.all(::validSnowflake))
                 require(request.allowedUserMentionIds.all(::validSnowflake))
+                val review = operation == DiscordMessageMutation.REVIEW || operation == DiscordMessageMutation.REVISE
+                if (review) {
+                    require(request.destinationChannelId?.let(::validSnowflake) == true && request.destinationChannelId != channelId)
+                    require(map["content"] is String && map["embeds"] is List<*>)
+                    require(!content.isNullOrBlank() || !request.embeds.isNullOrEmpty())
+                    require(request.attachments.isEmpty() && request.allowedUserMentionIds.isEmpty())
+                    require(replyTo == null && request.emoji == null)
+                    when (operation) {
+                        DiscordMessageMutation.REVIEW -> require(messageId == null && "expectedRevision" !in map)
+                        else -> require(messageId != null && (request.expectedRevision ?: 0) in 1 until Int.MAX_VALUE)
+                    }
+                } else {
+                    require("destinationChannelId" !in map && "expectedRevision" !in map)
+                }
                 when (request.operation) {
                     DiscordMessageMutation.BULK_DELETE -> require(request.messageId == null && request.messageIds.size in 2..100)
                     DiscordMessageMutation.CROSSPOST -> require(request.messageId != null && request.messageIds.isEmpty())

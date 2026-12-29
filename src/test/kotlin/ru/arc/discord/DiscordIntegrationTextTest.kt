@@ -8,11 +8,13 @@ class DiscordIntegrationTextTest : FreeSpec({
         DiscordTextSafety.markdown("**name**\n@everyone", 40) shouldBe "\\*\\*name\\*\\* @everyone"
     }
 
-    "network signature changes when a player moves server" {
+    "server transfers change player lookups but keep the public roster stable" {
         val spawn = DiscordNetworkSnapshot(listOf(DiscordOnlinePlayer("GrocerMC", "spawn")), setOf("spawn"))
         val survival = DiscordNetworkSnapshot(listOf(DiscordOnlinePlayer("GrocerMC", "survival")), setOf("survival"))
 
-        (DiscordFeedService.networkSignature(spawn) == DiscordFeedService.networkSignature(survival)) shouldBe false
+        spawn.serverFor("GrocerMC") shouldBe "spawn"
+        survival.serverFor("GrocerMC") shouldBe "survival"
+        DiscordFeedService.networkSignature(spawn) shouldBe DiscordFeedService.networkSignature(survival)
     }
 
     "join embed omits an unfinished website URL" {

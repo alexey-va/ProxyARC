@@ -22,7 +22,8 @@ issue-tickets:
 
 player-list:
   max-players: 100
-  title: "Игроки на сервере (%amount%/%max%)"
+  title: "Игроки в сети (%amount%/%max%)"
+  empty: "Сейчас никто не играет."
 
 auction:
   title: "Предметы на аукционе"

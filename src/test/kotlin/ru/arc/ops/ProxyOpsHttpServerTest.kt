@@ -238,6 +238,46 @@ class ProxyOpsHttpServerTest : FreeSpec({
         fixture.close()
     }
 
+    "Discord draft creation and replacement validate both channels, confirmation and revision" {
+        val fixture = discordServer(
+            """
+            discord-write-enabled: true
+            discord-write-channel-ids:
+              - "200000000000000002"
+              - "300000000000000003"
+            """,
+        )
+        try {
+            val draft = """{
+              "operation":"REVIEW","channelId":"200000000000000002",
+              "destinationChannelId":"300000000000000003","content":"Зима","embeds":[{"title":"Ёлки"}],
+              "confirmation":"DISCORD MESSAGE REVIEW 200000000000000002"
+            }"""
+            fun submit(json: String) = fixture.request("POST", "/ops/discord/messages/actions", json).statusCode()
+            submit(draft.replace("300000000000000003", "400000000000000004")) shouldBe 403
+            submit(draft.replace("300000000000000003", "200000000000000002")) shouldBe 400
+            submit(draft.replace("DISCORD MESSAGE REVIEW", "DISCORD MESSAGE SEND")) shouldBe 400
+            submit(draft.replace("\"content\"", "\"expectedRevision\":1,\"content\"")) shouldBe 400
+            submit(draft.replace("\"content\"", "\"allowedUserMentionIds\":[\"400000000000000004\"],\"content\"")) shouldBe 400
+            fixture.gateway.lastMessageRequest shouldBe null
+            submit(draft) shouldBe 200
+            fixture.gateway.lastMessageRequest?.destinationChannelId shouldBe "300000000000000003"
+            fixture.gateway.lastMessageRequest?.embeds?.single()?.title shouldBe "Ёлки"
+            val revised = draft.replace("REVIEW", "REVISE")
+                .replace("MESSAGE REVISE 200000000000000002", "MESSAGE REVISE 500000000000000005")
+                .replace("\"content\"", "\"messageId\":\"500000000000000005\",\"content\"")
+            submit(revised) shouldBe 400
+            for (bad in listOf("0", "-1", "1.5", "\"1\"", "true", "4294967297")) {
+                submit(revised.replace("\"content\"", "\"expectedRevision\":$bad,\"content\"")) shouldBe 400
+            }
+            submit(revised.replace("\"content\"", "\"expectedRevision\":1,\"content\"")) shouldBe 200
+            fixture.gateway.lastMessageRequest?.expectedRevision shouldBe 1
+            fixture.gateway.lastMessageRequest?.operation shouldBe DiscordMessageMutation.REVISE
+        } finally {
+            fixture.close()
+        }
+    }
+
     "Discord channel admin requires its own gate, guild allowlist, and exact confirmation" {
         val fixture =
             discordServer(

@@ -7,6 +7,7 @@ import ru.arc.auction.AuctionItemDto
 import ru.arc.auction.AuctionSaleEventDto
 import ru.arc.config.Config
 import ru.arc.config.ProxyConfigs
+import ru.arc.ops.ProxyOpsHttpConfig
 import ru.arc.core.Tasks
 import ru.arc.metrics.core.MetricPoint
 import ru.arc.ops.DiscordChannelMutationRequest
@@ -206,11 +207,23 @@ class DiscordBot : AutoCloseable, DiscordOpsGateway {
             }
         }
     private val connection = DiscordConnectionService(config, session, executor)
+    private val reviews =
+        integrationConfig?.takeIf { it.enabled }?.review?.let { policy ->
+            DiscordReviewService(policy, session::jda, ::reviewWriteAllowed)
+        }
     private val opsAdapter =
         DiscordOpsAdapter(
             jdaProvider = session::jda,
             aliasesProvider = ::configuredChannelAliases,
+            reviews = reviews,
         )
+
+    private fun reviewWriteAllowed(channelId: String): Boolean {
+        val cfg = ProxyOpsHttpConfig.current()
+        return cfg.enabled && cfg.discordWriteEnabled &&
+            opsAdapter.isChannelAllowed(channelId, cfg.discordAllowedGuildIds, cfg.discordWriteChannelIds)
+    }
+
     init {
         instance = this
         if (identities?.isAvailable() == false) {
@@ -232,6 +245,7 @@ class DiscordBot : AutoCloseable, DiscordOpsGateway {
 
     private fun activateServices(snapshot: DiscordSessionSnapshot): Collection<Any> {
         val listeners = mutableListOf<Any>(DiscordListener(chat), ru.arc.staff.StaffDiscordListener())
+        reviews?.let { listeners += it }
         ru.arc.staff.StaffBridgeModule.registerDiscordCommands(snapshot.jda)
         verificationListener?.let { listener ->
             listener.registerCommands(snapshot)

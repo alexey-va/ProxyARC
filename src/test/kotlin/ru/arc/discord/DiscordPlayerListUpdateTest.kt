@@ -2,8 +2,78 @@ package ru.arc.discord
 
 import io.kotest.core.spec.style.FreeSpec
 import io.kotest.matchers.shouldBe
+import io.mockk.every
+import io.mockk.mockk
+import net.dv8tion.jda.api.entities.MessageEmbed
+import ru.arc.config.Config
 
 class DiscordPlayerListUpdateTest : FreeSpec({
+    "public network status" - {
+        "shows one alphabetical list across all servers, including players in transit" {
+            val feed = playerListFeed(title = "Игроки на сервере (%amount%/%max%)")
+            val snapshot = DiscordNetworkSnapshot(
+                listOf(
+                    DiscordOnlinePlayer("Zed", "spawn"),
+                    DiscordOnlinePlayer("_Alex_", "survival"),
+                    DiscordOnlinePlayer("bob", null),
+                    DiscordOnlinePlayer("Zed", "parkour"),
+                ),
+                setOf("spawn", "survival", "parkour"),
+            )
+            val embed = feed.buildPlayerListEmbed(snapshot)
+
+            embed.author?.name shouldBe "Игроки в сети (3/100)"
+            embed.description shouldBe "\\_Alex\\_, bob, Zed"
+            embed.fields shouldBe emptyList()
+            embed.footer shouldBe null
+            embed.isSendable shouldBe true
+            val moved = snapshot.copy(players = snapshot.players.reversed().distinctBy { it.name })
+            DiscordFeedService.networkSignature(moved) shouldBe DiscordFeedService.networkSignature(snapshot)
+            feed.buildPlayerListEmbed(moved).description shouldBe embed.description
+        }
+
+        "shows the current empty state for both new and existing installations" {
+            val snapshot = DiscordNetworkSnapshot(emptyList(), setOf("spawn"))
+            for (legacyEmpty in listOf(null, "Сейчас на серверах никого нет.")) {
+                val embed = playerListFeed(empty = legacyEmpty).buildPlayerListEmbed(snapshot)
+                embed.author?.name shouldBe "Игроки в сети (0/100)"
+                embed.description shouldBe "Сейчас никто не играет."
+                embed.fields shouldBe emptyList()
+            }
+        }
+
+        "keeps custom titles, capacity and empty text" {
+            val feed = playerListFeed("Игроки на сервере %amount% из %max%", "Пока пусто.", 250)
+            val embed = feed.buildPlayerListEmbed(DiscordNetworkSnapshot(emptyList(), emptySet()))
+            embed.author?.name shouldBe "Игроки на сервере 0 из 250"
+            embed.description shouldBe "Пока пусто."
+        }
+
+        "all 100 full-length names fit and larger lists stop at a complete escaped name" {
+            val feed = playerListFeed()
+            for (size in listOf(100, 250)) {
+                val names = List(size) { "_____________" + it.toString().padStart(3, '0') }
+                val snapshot = DiscordNetworkSnapshot(names.map { DiscordOnlinePlayer(it, "spawn") }, setOf("spawn"))
+                val embed = feed.buildPlayerListEmbed(snapshot)
+                val description = requireNotNull(embed.description)
+                val shown = description.split(", ")
+
+                embed.author?.name shouldBe "Игроки в сети ($size/100)"
+                embed.fields shouldBe emptyList()
+                embed.isSendable shouldBe true
+                (description.length <= MessageEmbed.DESCRIPTION_MAX_LENGTH) shouldBe true
+                shown shouldBe names.take(shown.size).map { it.replace("_", "\\_") }
+                if (size == 100) {
+                    shown.size shouldBe size
+                    embed.footer shouldBe null
+                } else {
+                    (shown.size in 100 until size) shouldBe true
+                    embed.footer?.text shouldBe "Показано ${shown.size} из $size."
+                }
+            }
+        }
+    }
+
     "playerListSignature" - {
         "should ignore player order" {
             DiscordBot.playerListSignature(listOf("b", "a", "c")) shouldBe "a\nb\nc"
@@ -78,3 +148,12 @@ class DiscordPlayerListUpdateTest : FreeSpec({
         }
     }
 })
+
+private fun playerListFeed(title: String? = null, empty: String? = null, maxPlayers: Int? = null): DiscordFeedService {
+    val config = mockk<Config> {
+        every { stringOrNull("player-list.title") } returns title
+        every { stringOrNull("player-list.empty") } returns empty
+        every { intOrNull("player-list.max-players") } returns maxPlayers
+    }
+    return DiscordFeedService(DiscordSession(), config, config, mockk())
+}
