@@ -218,6 +218,10 @@ def main():
     modules = directory / "plugins/proxyarc/modules"
     modules.mkdir(parents=True)
     shutil.copy(jar, directory / "plugins/ProxyARC.jar")
+    # ProxyARC resolves the required offer from the sender's sibling config at startup.
+    pack_config = directory / "plugins/velocityresourcepacks/config.yml"
+    pack_config.parent.mkdir()
+    shutil.copy(FIXTURES / "velocityresourcepacks.yml", pack_config)
     for module in ("votes", "player-telemetry"):
         shutil.copy(FIXTURES / f"{module}.yml", modules / f"{module}.yml")
     (modules / "redis.yml").write_text("enabled: false\nserver-name: velocity-e2e\n")

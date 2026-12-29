@@ -1,0 +1,16 @@
+# Shape written by VelocityResourcepacks after generatehashes, including a versionless fallback.
+global:
+  pack: global
+  send-delay: 20
+packs:
+  global:
+    restricted: false
+    variants:
+    - version: '26.4'
+      uuid: 1107672c-832a-40c1-bc7c-65ad54ba82ed
+      url: https://example.invalid/26.4.zip
+    - version: '26.3'
+      uuid: 08166fb2-977a-4a46-9227-c21a5d229449
+      url: https://example.invalid/26.3.zip
+    - uuid: 1107672c-832a-40c1-bc7c-65ad54ba82ed
+      url: https://example.invalid/26.4.zip
