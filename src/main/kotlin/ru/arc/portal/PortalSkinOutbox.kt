@@ -5,12 +5,15 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import org.slf4j.Logger
 import ru.arc.skins.MAX_SKIN_BYTES
+import ru.arc.skins.SkinSelection
+import ru.arc.skins.WardrobeChanges
 import ru.arc.skins.validSkinPng
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 private const val MAX_SKIN_BATCH = 4
+private val PREVIOUS_HASH = Regex("[0-9a-f]{60,64}")
 private const val SKIN_RETRY_DELAY_MILLIS = 30_000L
 internal const val MAX_SKIN_OUTBOX_RESPONSE_BYTES = 384 * 1024
 
@@ -25,7 +28,13 @@ internal sealed interface PortalSkinChange {
     data object Invalid : PortalSkinChange
 }
 
-internal data class PortalSkinJob(val revision: UUID, val uuid: UUID, val change: PortalSkinChange)
+internal data class PortalSkinJob(
+    val revision: UUID,
+    val uuid: UUID,
+    val change: PortalSkinChange,
+    val queuedAt: Long? = null,
+    val previousHash: String? = null,
+)
 
 internal enum class PortalSkinStatus(val wireValue: String) {
     APPLIED("applied"),
@@ -35,6 +44,23 @@ internal enum class PortalSkinStatus(val wireValue: String) {
 }
 
 internal data class PortalSkinTexture(val hash: String, val model: PortalSkinModel)
+
+internal data class PortalSkinSelection(
+    val uuid: UUID,
+    val source: String,
+    val texture: PortalSkinTexture? = null,
+    val observedAt: Long = System.currentTimeMillis(),
+) {
+    fun payload(): Map<String, Any> = buildMap {
+        put("uuid", uuid.toString())
+        put("source", source)
+        put("observedAt", observedAt)
+        texture?.let {
+            put("textureHash", it.hash)
+            put("model", it.model.wireValue)
+        }
+    }
+}
 
 internal data class PortalSkinAck(val status: PortalSkinStatus, val texture: PortalSkinTexture? = null) {
     fun payload(): Map<String, String> = buildMap {
@@ -60,9 +86,13 @@ internal class PortalSkinOutbox(
     private val isCurrent: () -> Boolean,
     private val deliver: (PortalSkinJob, PortalSkinAttempt, () -> Boolean) -> PortalSkinAck?,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val selection: (UUID) -> PortalSkinSelection? = { null },
+    private val changes: WardrobeChanges = SkinSelection.wardrobe,
 ) {
     private val attempts = mutableMapOf<UUID, PortalSkinAttempt>()
     private var retryAfter = 0L
+    private var previewRetryAfter = 0L
+    private var initialReadsLeft = 3
 
     fun poll() {
         if (!isCurrent() || !busy.compareAndSet(false, true)) return
@@ -86,9 +116,15 @@ internal class PortalSkinOutbox(
     }
 
     private fun drain(): String? {
-        val response = bridge.readSkinOutbox()
+        val response = bridge.readSkinOutbox(recent = initialReadsLeft > 0 && clock() >= previewRetryAfter)
         if (response.statusCode != 200) return "outbox-http-${response.statusCode}"
-        val jobs = decodePortalSkinJobs(response.body)
+        require(response.body.toByteArray(Charsets.UTF_8).size <= MAX_SKIN_OUTBOX_RESPONSE_BYTES)
+        val batch = JsonParser.parseString(response.body).asJsonObject
+        val jobs = decodePortalSkinJobs(batch)
+        val refresh = batch.getAsJsonArray("refresh")?.let { values ->
+            require(values.size() <= 16)
+            values.map { it.strictString().toCanonicalUuid() }
+        }.orEmpty()
         attempts.keys.retainAll(jobs.mapTo(mutableSetOf()) { it.revision })
         var failure: String? = null
         for (job in jobs) {
@@ -100,7 +136,56 @@ internal class PortalSkinOutbox(
                 failure = error.javaClass.simpleName
             }
         }
+        // Re-read storage on every attempt. A retry must never replay a superseded texture.
+        // The website ignores snapshots while a job is pending. Reconcile again after
+        // its acknowledgement, including when a previously lost acknowledgement succeeds.
+        if (isCurrent() && clock() >= previewRetryAfter) {
+            try {
+                publishChanges(refresh, jobs)
+            } catch (error: Exception) {
+                if (error is InterruptedException) throw error
+                previewRetryAfter = clock() + SKIN_RETRY_DELAY_MILLIS
+                logger.warn("Portal skin preview pending reason={}", error.javaClass.simpleName)
+            }
+        }
         return failure
+    }
+
+    private fun publishChanges(refresh: List<UUID>, jobs: List<PortalSkinJob>) {
+        val pending = changes.pending()
+        val targets = pending.keys + refresh + jobs.map { it.uuid }
+        val selections = targets.mapNotNull { uuid ->
+            try {
+                selection(uuid)
+            } catch (error: Exception) {
+                if (error is InterruptedException) throw error
+                logger.warn("Portal skin lookup unavailable reason={}", error.javaClass.simpleName)
+                null
+            }
+        }
+        if (!isCurrent()) return
+        val found = selections.mapTo(mutableSetOf()) { it.uuid }
+        pending.forEach { (uuid, change) -> if (uuid !in found) changes.unavailable(uuid, change) }
+        if (selections.isNotEmpty()) {
+            val status = bridge.publishSkinSelections(selections)
+            if (status !in 200..299) {
+                previewRetryAfter = clock() + SKIN_RETRY_DELAY_MILLIS
+                logger.warn("Portal skin preview pending status={}", status)
+                return
+            }
+        }
+        if (initialReadsLeft > 0) {
+            val missing = refresh.count { it !in found }
+            initialReadsLeft = if (missing == 0) 0 else initialReadsLeft - 1
+            if (refresh.isNotEmpty()) {
+                logger.info("Portal skin previews on startup synced={} missing={}", refresh.size - missing, missing)
+            }
+        }
+        for (row in selections) {
+            if (jobs.none { it.uuid == row.uuid && it.revision in attempts }) {
+                pending[row.uuid]?.let { changes.delivered(row.uuid, it) }
+            }
+        }
     }
 
     private fun deliverAndAcknowledge(job: PortalSkinJob): String? {
@@ -135,7 +220,11 @@ internal class PortalSkinOutbox(
 
 internal fun decodePortalSkinJobs(body: String): List<PortalSkinJob> {
     require(body.toByteArray(Charsets.UTF_8).size <= MAX_SKIN_OUTBOX_RESPONSE_BYTES)
-    val jobs = JsonParser.parseString(body).asJsonObject.getAsJsonArray("skins")
+    return decodePortalSkinJobs(JsonParser.parseString(body).asJsonObject)
+}
+
+private fun decodePortalSkinJobs(batch: JsonObject): List<PortalSkinJob> {
+    val jobs = batch.getAsJsonArray("skins")
     require(jobs.size() <= MAX_SKIN_BATCH)
     val revisions = mutableSetOf<UUID>()
     val players = mutableSetOf<UUID>()
@@ -144,7 +233,11 @@ internal fun decodePortalSkinJobs(body: String): List<PortalSkinJob> {
         val revision = row.string("revision").toCanonicalUuid()
         val uuid = row.string("uuid").toCanonicalUuid()
         require(revisions.add(revision) && players.add(uuid))
-        PortalSkinJob(revision, uuid, decodeSkinChange(row))
+        val queuedAt = row["queuedAt"]?.asLong?.also { require(it > 0) }
+        val previousHash = row["previousHash"]?.takeUnless { it.isJsonNull }?.strictString()
+        require(previousHash == null || PREVIOUS_HASH.matches(previousHash))
+        require(queuedAt == null || row.has("previousHash"))
+        PortalSkinJob(revision, uuid, decodeSkinChange(row), queuedAt, previousHash)
     }
 }
 

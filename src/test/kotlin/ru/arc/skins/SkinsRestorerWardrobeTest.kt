@@ -30,6 +30,7 @@ class SkinsRestorerWardrobeTest : FreeSpec({
 
         game.change(SkinAction.PRESET, "boy-viking") shouldBe SkinResult.APPLIED
         game.selected shouldBe preset
+        game.changes.pending().keys shouldBe setOf(USER)
         verify(exactly = 1) { game.applier.applySkin(game.player, TEXTURE) }
     }
 
@@ -149,6 +150,7 @@ class SkinsRestorerWardrobeTest : FreeSpec({
 
         game.change(SkinAction.UPLOAD, PNG) shouldBe SkinResult.SAVED
         game.selected shouldBe UPLOAD_KEY
+        game.changes.pending().keys shouldBe setOf(USER)
         verify { game.applier wasNot Called }
     }
 
@@ -173,6 +175,7 @@ class SkinsRestorerWardrobeTest : FreeSpec({
         every { game.players.getSkinForPlayer(USER, "Current") } returns Optional.of(TEXTURE)
         game.change(SkinAction.CLEAR) shouldBe SkinResult.CLEARED
         game.selected shouldBe null
+        game.changes.pending().keys shouldBe setOf(USER)
         verify(exactly = 1) { game.applier.applySkin(game.player, TEXTURE) }
     }
 
@@ -199,6 +202,7 @@ class SkinsRestorerWardrobeTest : FreeSpec({
         every { game.players.removeSkinIdOfPlayer(USER) } returns Unit
 
         game.change(SkinAction.CLEAR) shouldBe SkinResult.UNAVAILABLE
+        game.changes.pending().size shouldBe 0
         game.selected shouldBe CABINET
         verify { game.applier wasNot Called }
     }
@@ -230,10 +234,11 @@ private class WardrobeGame {
     private val api = mockk<SkinsRestorer>()
     var download = java.nio.ByteBuffer.allocate(33).putLong(0x89504e470d0a1a0auL.toLong())
         .putInt(13).putInt(0x49484452).putInt(64).putInt(64).array()
+    val changes = WardrobeChanges()
     private val wardrobe = SkinsRestorerWardrobe({ url, limit ->
         check(url == PNG && limit == 65536)
         download
-    }) { api }
+    }, changes) { api }
     private var profile = emptyList<GameProfile.Property>()
 
     init {

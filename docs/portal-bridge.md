@@ -53,3 +53,24 @@ The publisher has a strict in-flight limit and request timeout. Saturation or a
 portal outage drops only the inbound portal copy and logs a bounded warning; it
 never interrupts chat, verification, or player connections. Outbound pulls do
 not overlap and leave rejected or unavailable deliveries pending for retry.
+
+## Skin selections
+
+Enable `skins.enabled` together with SkinsRestorer. A verified wardrobe save
+marks the UUID for a fresh read on the five-second skin worker. This includes
+presets, nicknames, URL uploads and clears. No gameplay thread waits for the
+website. The worker coalesces changes and reads up to 12 dirty profiles, 16
+profiles requested by the site and four cabinet jobs per poll. The first
+poll also asks for recent previews, with bounded retries when SR is starting.
+
+The same authenticated bridge sends the current Mojang texture ID and model
+or an explicit empty selection to `POST /api/v1/integrations/skins/current`.
+Do not forward links or signed properties. Treat a missing property as
+unavailable. The site requests reconciliation on each open panel, so a missed
+notification heals even after a proxy restart. The worker checks the earlier
+texture and any more recent in-game save before committing a queued upload.
+Only a cabinet-owned selection can be reset from the website.
+
+Deploy the portal with migration 015 first. Check the proxy's startup summary
+for the recent profile count, then verify the current selection on the
+account page. The portal and proxy must keep synchronized clocks.

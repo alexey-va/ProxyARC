@@ -136,7 +136,9 @@ object PortalBridgeModule : PluginModule {
             onlinePlayer = { uuid -> proxy.getPlayer(uuid).orElse(null) },
         )
         val token = scope.token()
-        val outbox = PortalSkinOutbox(service, log, skinWorkerBusy, { scope.isCurrent(token) }, delivery::deliver)
+        val outbox = PortalSkinOutbox(
+            service, log, skinWorkerBusy, { scope.isCurrent(token) }, delivery::deliver, selection = delivery::selection,
+        )
         if (scope.runTimerAsync(token, 0, 100, outbox::poll) != null) {
             log.info("Portal skin delivery ready")
         }

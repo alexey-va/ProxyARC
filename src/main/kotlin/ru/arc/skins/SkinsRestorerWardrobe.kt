@@ -14,6 +14,7 @@ import java.util.UUID
 /** Runs on the wardrobe worker. Keeps optional SkinsRestorer types out of the transport. */
 internal class SkinsRestorerWardrobe(
     private val fetch: (String, Int) -> ByteArray = PublicImageFetch::fetch,
+    private val changes: WardrobeChanges = SkinSelection.wardrobe,
     private val provider: () -> SkinsRestorer = SkinsRestorerProvider::get,
 ) {
     fun change(player: Player, request: SkinRequest, current: () -> Boolean): SkinResult {
@@ -72,6 +73,8 @@ internal class SkinsRestorerWardrobe(
                 return@commit if (saved == previous) SkinResult.UNAVAILABLE else SkinResult.CONFLICT
             }
 
+            // A verified save is authoritative even if the player disconnected before refresh.
+            changes.saved(uuid)
             try {
                 if (!current()) return@commit SkinResult.SAVED
                 // SR's default lookup can block on Mojang. Recheck the selection and session after it.

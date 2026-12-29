@@ -339,8 +339,12 @@ class PortalBridgeService internal constructor(
     }
 
     /** These skin outbox calls run only on the single bounded skin worker. */
-    internal fun readSkinOutbox(revision: UUID? = null): PortalHttpResponse {
-        val path = if (revision == null) SKIN_OUTBOUND_PATH else "$SKIN_OUTBOUND_PATH/$revision"
+    internal fun readSkinOutbox(revision: UUID? = null, recent: Boolean = false): PortalHttpResponse {
+        val path = when {
+            revision != null -> "$SKIN_OUTBOUND_PATH/$revision"
+            recent -> "$SKIN_OUTBOUND_PATH?refresh=recent"
+            else -> SKIN_OUTBOUND_PATH
+        }
         return responseTransport.request(
             endpoint = URI.create(config.baseUrl + path),
             bearerToken = config.bridgeToken,
@@ -355,6 +359,14 @@ class PortalBridgeService internal constructor(
             endpoint = URI.create(config.baseUrl + "$SKIN_OUTBOUND_PATH/$revision/ack"),
             bearerToken = config.bridgeToken,
             jsonBody = gson.toJson(outcome.payload()),
+            timeoutMillis = config.requestTimeoutMillis,
+        ).toCompletableFuture().get(config.requestTimeoutMillis, TimeUnit.MILLISECONDS)
+
+    internal fun publishSkinSelections(selections: List<PortalSkinSelection>): Int =
+        transport.post(
+            endpoint = URI.create(config.baseUrl + "/api/v1/integrations/skins/current"),
+            bearerToken = config.bridgeToken,
+            jsonBody = gson.toJson(mapOf("selections" to selections.map { it.payload() })),
             timeoutMillis = config.requestTimeoutMillis,
         ).toCompletableFuture().get(config.requestTimeoutMillis, TimeUnit.MILLISECONDS)
 

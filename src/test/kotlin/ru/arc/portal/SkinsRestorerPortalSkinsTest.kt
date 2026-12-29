@@ -17,6 +17,7 @@ import net.skinsrestorer.api.storage.PlayerStorage
 import net.skinsrestorer.api.storage.SkinStorage
 import org.slf4j.Logger
 import ru.arc.skins.SkinSelection
+import ru.arc.skins.WardrobeChanges
 import java.util.Base64
 import java.util.Optional
 import java.util.UUID
@@ -136,6 +137,71 @@ class SkinsRestorerPortalSkinsTest : FreeSpec({
         verify(exactly = 0) { game.players.removeSkinIdOfPlayer(any()) }
     }
 
+    "reading a linked profile mirrors the selected texture and its actual model without signing or applying" {
+        val game = GameSkins()
+        val previous = SkinIdentifier.ofCustom("sr-recommendation-panda")
+        val slim = signed("https://textures.minecraft.net/texture/${HASH.drop(1)}", "slim")
+        val texture = PortalSkinTexture(HASH.drop(1), PortalSkinModel.SLIM)
+        game.selected = previous
+        game.persisted[previous] = slim
+        game.adapter.selection(UUID_PLAYER)?.texture shouldBe texture
+        game.adapter.selection(UUID_PLAYER)?.source shouldBe "wardrobe"
+        for (selection in listOf(SkinIdentifier.ofPlayer(UUID.randomUUID()), SkinIdentifier.ofCustom("rc-wardrobe-abc-0"))) {
+            game.selected = selection
+            game.persisted[selection] = CLASSIC
+            game.adapter.selection(UUID_PLAYER)?.texture shouldBe PortalSkinTexture(HASH, PortalSkinModel.CLASSIC)
+            game.adapter.selection(UUID_PLAYER)?.source shouldBe "wardrobe"
+        }
+        game.selected = TARGET
+        game.persisted[TARGET] = CLASSIC
+        game.adapter.selection(UUID_PLAYER)?.source shouldBe "cabinet"
+        game.selected = null
+        game.adapter.selection(UUID_PLAYER)?.source shouldBe "empty"
+        game.signCalls shouldBe 0
+        verify(exactly = 0) { game.players.setSkinIdOfPlayer(any(), any()) }
+    }
+
+    "a missing or invalid signed property is not evidence that the player reset their skin" {
+        val game = GameSkins()
+        game.selected = TARGET
+        game.adapter.selection(UUID_PLAYER) shouldBe null
+        game.persisted[TARGET] = signed("https://textures.minecraft.net.evil.test/texture/$HASH")
+        game.adapter.selection(UUID_PLAYER) shouldBe null
+        game.persisted[TARGET] = signed("https://textures.minecraft.net/texture/${HASH.drop(5)}")
+        game.adapter.selection(UUID_PLAYER) shouldBe null
+        game.persisted[TARGET] = CLASSIC
+        every { game.players.getSkinIdOfPlayer(UUID_PLAYER) } returnsMany listOf(Optional.of(TARGET), Optional.of(UNRELATED))
+        game.adapter.selection(UUID_PLAYER) shouldBe null
+    }
+
+    "a wardrobe change before the first poll wins and an old job cannot overwrite it after proxy restart" {
+        val game = GameSkins()
+        game.selected = UNRELATED
+        game.persisted[UNRELATED] = CLASSIC
+        val oldJob = UPLOAD.copy(queuedAt = 12000, previousHash = "c".repeat(64))
+        game.adapter.deliver(oldJob, PortalSkinAttempt()) { true }?.status shouldBe PortalSkinStatus.CONFLICT
+        game.changes.saved(UUID_PLAYER)
+        val sameTexture = oldJob.copy(previousHash = HASH)
+        game.adapter.deliver(sameTexture, PortalSkinAttempt()) { true }?.status shouldBe PortalSkinStatus.CONFLICT
+        game.selected shouldBe UNRELATED
+        game.signCalls shouldBe 0
+
+        val fresh = sameTexture.copy(queuedAt = 13000)
+        game.adapter.deliver(fresh, PortalSkinAttempt()) { true }?.status shouldBe PortalSkinStatus.APPLIED
+        game.selected shouldBe TARGET
+        game.signCalls shouldBe 1
+        game.adapter.deliver(fresh, PortalSkinAttempt()) { true }?.status shouldBe PortalSkinStatus.APPLIED
+        game.signCalls shouldBe 1
+    }
+
+    "a same-key game change while signing still invalidates the cabinet write" {
+        val game = GameSkins()
+        game.onSign = { game.changes.saved(UUID_PLAYER) }
+        val job = UPLOAD.copy(queuedAt = 12000)
+        game.adapter.deliver(job, PortalSkinAttempt()) { true }?.status shouldBe PortalSkinStatus.CONFLICT
+        game.selected shouldBe null
+    }
+
     "the bridge accepts only an exact Mojang texture hash and the signed requested model" {
         resolveTexture(CLASSIC, PortalSkinModel.CLASSIC) shouldBe PortalSkinTexture(HASH, PortalSkinModel.CLASSIC)
         resolveTexture(signed("https://textures.minecraft.net/texture/$HASH", "slim"), PortalSkinModel.SLIM) shouldBe
@@ -171,8 +237,10 @@ private class GameSkins {
     private val mineSkin = mockk<MineSkinAPI>()
     private val api = mockk<SkinsRestorer>()
 
+    val changes = WardrobeChanges { 12345L }
     val adapter = SkinsRestorerPortalSkins(
-        mockk<Logger>(relaxed = true),
+        changes = changes,
+        logger = mockk<Logger>(relaxed = true),
         authorize = { uuid, permissions ->
             uuid shouldBe UUID_PLAYER
             permissionChecks += permissions

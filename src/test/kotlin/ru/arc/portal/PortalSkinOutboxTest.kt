@@ -7,6 +7,7 @@ import io.kotest.core.spec.style.FreeSpec
 import io.kotest.matchers.shouldBe
 import io.mockk.mockk
 import org.slf4j.Logger
+import ru.arc.skins.WardrobeChanges
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.util.Base64
@@ -40,6 +41,142 @@ class PortalSkinOutboxTest : FreeSpec({
         shouldThrow<IllegalArgumentException> {
             decodePortalSkinJobs("""{"skins":[$row,$row]}""")
         }
+    }
+
+    "a cabinet view and a game save coalesce and retries always read the latest selection" {
+        val uuid = UUID.fromString(PLAYER)
+        var clock = 12345L
+        val changes = WardrobeChanges { clock }
+        changes.saved(uuid)
+        var refresh = true
+        var cleared = false
+        val bodies = mutableListOf<String>()
+        val bridge = PortalBridgeService(
+            config = TestPortalBridgeConfig(),
+            logger = mockk<Logger>(relaxed = true),
+            responseTransport = PortalHttpResponseTransport { _, _, _, _, _ ->
+                val body = if (refresh) """{"skins":[], "refresh":["$PLAYER"]}""" else """{"skins":[]}"""
+                refresh = false
+                CompletableFuture.completedFuture(PortalHttpResponse(200, body))
+            },
+            transport = PortalHttpTransport { endpoint, token, body, _ ->
+                endpoint.path shouldBe "/api/v1/integrations/skins/current"
+                token shouldBe TestPortalBridgeConfig().bridgeToken
+                bodies += body
+                if (bodies.size == 2) changes.saved(uuid) // Another save during a successful POST.
+                CompletableFuture.completedFuture(if (bodies.size == 1) 503 else 204)
+            },
+        )
+        val outbox = PortalSkinOutbox(
+            bridge, mockk<Logger>(relaxed = true), AtomicBoolean(), { true },
+            { _, _, _ -> error("a preview must never deliver a job") },
+            clock = { clock },
+            selection = {
+                if (cleared) PortalSkinSelection(it, "empty")
+                else PortalSkinSelection(it, "wardrobe", PortalSkinTexture("b".repeat(63), PortalSkinModel.SLIM))
+            },
+            changes = changes,
+        )
+        outbox.poll()
+        outbox.poll()
+        bodies.size shouldBe 1
+        val first = JsonParser.parseString(bodies.first()).asJsonObject.getAsJsonArray("selections").single().asJsonObject
+        first.keySet() shouldBe setOf("source", "uuid", "textureHash", "model", "observedAt")
+        first["source"].asString shouldBe "wardrobe"
+        first["textureHash"].asString shouldBe "b".repeat(63)
+        first["model"].asString shouldBe "slim"
+        cleared = true
+        clock += 30000L
+        outbox.poll()
+        changes.pending().size shouldBe 1
+        val reset = JsonParser.parseString(bodies.last()).asJsonObject.getAsJsonArray("selections").single().asJsonObject
+        reset.keySet() shouldBe setOf("source", "uuid", "observedAt")
+        reset["source"].asString shouldBe "empty"
+        outbox.poll()
+        changes.pending().size shouldBe 0
+        outbox.poll()
+        bodies.size shouldBe 3
+        refresh = true
+        outbox.poll()
+        bodies.size shouldBe 4
+    }
+
+    "startup retries unresolved profiles without interpreting an unavailable property as a reset" {
+        var requests = 0
+        var sent = 0
+        val bridge = PortalBridgeService(
+            config = TestPortalBridgeConfig(),
+            logger = mockk<Logger>(relaxed = true),
+            responseTransport = PortalHttpResponseTransport { endpoint, _, _, _, _ ->
+                val body = if (endpoint.query == "refresh=recent") {
+                    requests++
+                    """{"skins":[], "refresh":["$PLAYER"]}"""
+                } else """{"skins":[]}"""
+                CompletableFuture.completedFuture(PortalHttpResponse(200, body))
+            },
+            transport = PortalHttpTransport { _, _, _, _ ->
+                sent++
+                CompletableFuture.completedFuture(204)
+            },
+        )
+        val outbox = PortalSkinOutbox(bridge, mockk<Logger>(relaxed = true), AtomicBoolean(), { true },
+            { _, _, _ -> error("no job") },
+            selection = { if (requests < 2) null else PortalSkinSelection(it, "empty") },
+            changes = WardrobeChanges(),
+        )
+        repeat(4) { outbox.poll() }
+        requests shouldBe 2
+        sent shouldBe 1
+    }
+
+    "a pending job retries its acknowledgement then reconciles the actual stored skin" {
+        val uuid = UUID.fromString(PLAYER)
+        val changes = WardrobeChanges()
+        var clock = 10L
+        var attempts = 0
+        var writes = 0
+        var reconciled = 0
+        val service = PortalBridgeService(
+            config = TestPortalBridgeConfig(),
+            logger = mockk<Logger>(relaxed = true),
+            transport = PortalHttpTransport { endpoint, _, _, _ ->
+                if (endpoint.path.endsWith("/ack")) {
+                    if (++attempts == 1) changes.saved(uuid)
+                    CompletableFuture.completedFuture(if (attempts == 1) 503 else 204)
+                } else {
+                    reconciled++
+                    CompletableFuture.completedFuture(204)
+                }
+            },
+            responseTransport = PortalHttpResponseTransport { _, _, _, _, _ ->
+                val response = batch().replaceFirst("{\"revision", "{\"queuedAt\":1,\"previousHash\":null,\"revision")
+                CompletableFuture.completedFuture(PortalHttpResponse(200, response))
+            },
+        )
+        val outbox = PortalSkinOutbox(service, mockk<Logger>(relaxed = true), AtomicBoolean(), { true },
+            { job, _, _ ->
+                job.queuedAt shouldBe 1L
+                writes++
+                PortalSkinAck(PortalSkinStatus.APPLIED)
+            },
+            clock = { clock }, selection = { PortalSkinSelection(it, "empty") }, changes = changes,
+        )
+        outbox.poll()
+        changes.pending().size shouldBe 1
+        clock += 30000
+        outbox.poll()
+        writes shouldBe 1
+        reconciled shouldBe 2
+        changes.pending().size shouldBe 0
+    }
+
+    "unresolvable profiles cannot starve the next player" {
+        val changes = WardrobeChanges()
+        repeat(12) { changes.saved(UUID.randomUUID()) }
+        val good = UUID.randomUUID()
+        changes.saved(good)
+        repeat(3) { changes.pending().forEach { (uuid, change) -> changes.unavailable(uuid, change) } }
+        changes.pending().keys shouldBe setOf(good)
     }
 
     "a lost acknowledgement retries the exact payload without repeating delivery" {

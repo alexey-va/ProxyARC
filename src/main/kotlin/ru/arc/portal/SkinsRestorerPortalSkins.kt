@@ -10,6 +10,7 @@ import net.skinsrestorer.api.property.SkinType
 import net.skinsrestorer.api.property.SkinVariant
 import org.slf4j.Logger
 import ru.arc.skins.SkinSelection
+import ru.arc.skins.WardrobeChanges
 import java.util.Base64
 import java.util.UUID
 
@@ -18,13 +19,43 @@ internal class SkinsRestorerPortalSkins(
     private val logger: Logger,
     private val authorize: (UUID, Set<String>) -> Boolean?,
     private val onlinePlayer: (UUID) -> Player?,
+    private val changes: WardrobeChanges = SkinSelection.wardrobe,
     private val provider: () -> SkinsRestorer = SkinsRestorerProvider::get,
 ) {
+    /** Only explicit SR selections are mirrored. A missing property is not a reset. */
+    fun selection(uuid: UUID): PortalSkinSelection? {
+        val api = provider()
+        val key = api.playerStorage.getSkinIdOfPlayer(uuid).orElse(null)
+            ?: return PortalSkinSelection(uuid, "empty")
+        val property = api.skinStorage.getSkinDataByIdentifier(key).orElse(null) ?: return null
+        val cabinet = key.isCabinetSkin(uuid)
+        val texture = resolveTexture(property, expected = null, allowShortHash = !cabinet) ?: return null
+        if (api.playerStorage.getSkinIdOfPlayer(uuid).orElse(null) != key) return null
+        return PortalSkinSelection(uuid, if (cabinet) "cabinet" else "wardrobe", texture)
+    }
+
+    private fun SkinIdentifier.isCabinetSkin(uuid: UUID): Boolean {
+        val prefix = cabinetPrefix(uuid)
+        return skinType == SkinType.CUSTOM && identifier.startsWith(prefix) &&
+            COMPACT_UUID.matches(identifier.removePrefix(prefix))
+    }
+
+    // The local change marker does not survive a proxy restart. Never sign over a
+    // different selection than the one the portal knew when it enqueued the job.
+    private fun PortalSkinJob.matchesPrevious(api: SkinsRestorer, selected: SkinIdentifier?): Boolean {
+        if (queuedAt == null) return true // Older portal during a rolling update.
+        if (selected == null) return previousHash == null
+        val property = api.skinStorage.getSkinDataByIdentifier(selected).orElse(null) ?: return false
+        val actual = resolveTexture(property, expected = null, allowShortHash = true) ?: return false
+        return actual.hash == previousHash
+    }
+
     fun deliver(job: PortalSkinJob, attempt: PortalSkinAttempt, isPending: () -> Boolean): PortalSkinAck? {
+        if (changes.supersedes(job.uuid, job.queuedAt)) return PortalSkinAck(PortalSkinStatus.CONFLICT)
         val api = provider()
         return when (val change = job.change) {
             is PortalSkinChange.Upload -> upload(api, job, change, attempt, isPending)
-            PortalSkinChange.Reset -> reset(api, job.uuid, attempt, isPending)
+            PortalSkinChange.Reset -> reset(api, job, attempt, isPending)
             PortalSkinChange.Invalid -> PortalSkinAck(PortalSkinStatus.FAILED)
         }
     }
@@ -46,6 +77,7 @@ internal class SkinsRestorerPortalSkins(
             val texture = resolveTexture(property, upload.model) ?: return PortalSkinAck(PortalSkinStatus.FAILED)
             return PortalSkinAck(PortalSkinStatus.APPLIED, texture)
         }
+        if (!job.matchesPrevious(api, selected)) return PortalSkinAck(PortalSkinStatus.CONFLICT)
         // A recovered property with no in-memory selection snapshot may already have been
         // assigned before a lost acknowledgement. Do not replay it over a newer selection.
         if ((saved != null && attempt.expectedSelection == null) || !attempt.matchesSelection(selected)) {
@@ -77,7 +109,8 @@ internal class SkinsRestorerPortalSkins(
 
         val conflict = PortalSkinAck(PortalSkinStatus.CONFLICT)
         return SkinSelection.commit(job.uuid, conflict) {
-            if (players.getSkinIdOfPlayer(job.uuid).orElse(null) != selected) return@commit conflict
+            if (changes.supersedes(job.uuid, job.queuedAt) ||
+                players.getSkinIdOfPlayer(job.uuid).orElse(null) != selected) return@commit conflict
             players.setSkinIdOfPlayer(job.uuid, target)
             if (players.getSkinIdOfPlayer(job.uuid).orElse(null) != target) return@commit null
             refreshIfOnline(api, job.uuid, target, property)
@@ -87,18 +120,14 @@ internal class SkinsRestorerPortalSkins(
 
     private fun reset(
         api: SkinsRestorer,
-        uuid: UUID,
+        job: PortalSkinJob,
         attempt: PortalSkinAttempt,
         isPending: () -> Boolean,
     ): PortalSkinAck? {
+        val uuid = job.uuid
         val players = api.playerStorage
         val selected = players.getSkinIdOfPlayer(uuid).orElse(null) ?: return PortalSkinAck(PortalSkinStatus.APPLIED)
-        val prefix = cabinetPrefix(uuid)
-        if (selected.skinType != SkinType.CUSTOM ||
-            !selected.identifier.startsWith(prefix) ||
-            !COMPACT_UUID.matches(selected.identifier.removePrefix(prefix)) ||
-            !attempt.matchesSelection(selected)
-        ) {
+        if (!selected.isCabinetSkin(uuid) || !attempt.matchesSelection(selected) || !job.matchesPrevious(api, selected)) {
             return PortalSkinAck(PortalSkinStatus.CONFLICT)
         }
         val authorized = authorize(uuid, RESET_PERMISSIONS) ?: return null
@@ -107,7 +136,8 @@ internal class SkinsRestorerPortalSkins(
 
         val conflict = PortalSkinAck(PortalSkinStatus.CONFLICT)
         return SkinSelection.commit(uuid, conflict) {
-            if (players.getSkinIdOfPlayer(uuid).orElse(null) != selected) return@commit conflict
+            if (changes.supersedes(uuid, job.queuedAt) ||
+                players.getSkinIdOfPlayer(uuid).orElse(null) != selected) return@commit conflict
             players.removeSkinIdOfPlayer(uuid)
             if (players.getSkinIdOfPlayer(uuid).isPresent) return@commit null
             refreshIfOnline(api, uuid, null, null)
@@ -150,7 +180,11 @@ internal class SkinsRestorerPortalSkins(
 }
 
 /** Read model and texture hash from the signed property itself, not from the requested upload. */
-internal fun resolveTexture(property: SkinProperty, expected: PortalSkinModel): PortalSkinTexture? = try {
+internal fun resolveTexture(
+    property: SkinProperty,
+    expected: PortalSkinModel?,
+    allowShortHash: Boolean = false,
+): PortalSkinTexture? = try {
     require(property.value.length in 1..8192 && property.signature.length in 1..4096)
     require(Base64.getDecoder().decode(property.signature).isNotEmpty())
     val json = String(Base64.getDecoder().decode(property.value), Charsets.UTF_8)
@@ -163,10 +197,11 @@ internal fun resolveTexture(property: SkinProperty, expected: PortalSkinModel): 
         "slim" -> PortalSkinModel.SLIM
         else -> throw IllegalArgumentException("Unsupported skin model")
     }
-    require(model == expected)
+    require(allowShortHash || hash.length == 64)
+    require(expected == null || model == expected)
     PortalSkinTexture(hash, model)
 } catch (_: RuntimeException) {
     null
 }
 
-private val MOJANG_TEXTURE = Regex("https?://textures\\.minecraft\\.net/texture/([0-9a-f]{64})")
+private val MOJANG_TEXTURE = Regex("https?://textures\\.minecraft\\.net/texture/([0-9a-f]{60,64})")
