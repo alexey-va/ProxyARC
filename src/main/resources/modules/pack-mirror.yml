@@ -1,0 +1,3 @@
+# Optional at startup. The canonical URLs stay in VelocityResourcepacks.
+enabled: false
+base-url: ''

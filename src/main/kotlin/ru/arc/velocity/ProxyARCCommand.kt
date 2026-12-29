@@ -7,6 +7,7 @@ import com.velocitypowered.api.proxy.ConsoleCommandSource
 import com.velocitypowered.api.proxy.Player
 import net.kyori.adventure.text.Component
 import ru.arc.Utils
+import ru.arc.core.modules.ListenersModule
 import ru.arc.core.modules.ProxyArcReload
 import ru.arc.discord.DiscordVerificationAdminCommand
 import ru.arc.ignore.ProxyIgnores
@@ -93,6 +94,9 @@ class ProxyARCCommand : SimpleCommand {
         return Utils.mm(buildString {
             append("<#92bed8>ProxyARC <gray>· Игроков на прокси <white>${Velocity.proxyServer?.playerCount ?: "—"}")
             append("\n<gray>Redis <white>$redisStatus <gray>· Перезапуск <white>$restartStatus")
+            ListenersModule.mirrorReady()?.let {
+                append("\n<gray>Зеркало пака <white>" + if (it) "доступно" else "используется основная ссылка")
+            }
             append("\n  <#92bed8>/proxyarc reload <gray>— обновить настройки")
             if (pending != null) append("\n  <#92bed8>/proxyarc restart cancel <gray>— отменить отсчёт")
             else if (restart != null) append("\n  <#92bed8>/proxyarc restart -delay 30s <gray>— перезапуск")
@@ -114,6 +118,7 @@ class ProxyARCCommand : SimpleCommand {
         })
         appendLine(Velocity.playerListAnnouncer?.diagnostics() ?: "roster=unavailable")
         appendLine(ProxyIgnores.diagnostics())
+        appendLine("packMirrorReady=${ListenersModule.mirrorReady() ?: "disabled"}")
         appendLine(ProxyRedisHealthBinding.diagnostics(Velocity.redisManager))
         if (IngressRole.secondary) {
             appendLine("integrations=primary_only")

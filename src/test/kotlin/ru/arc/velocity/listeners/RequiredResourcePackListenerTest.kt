@@ -232,6 +232,71 @@ class RequiredResourcePackListenerTest : FreeSpec({
         test.kicks.size shouldBe 1
     }
 
+    "only this connection's offered mirror hash and URL satisfy the mandatory pack" {
+        val dir = mirrorRoot(root, "match")
+        val test = PackTest(dir)
+        val catalog = readyMirror()
+        val player = test.player(763)
+        val second = test.player(763)
+        every { player.remoteAddress } returns java.net.InetSocketAddress("198.51.100.22", 44000)
+        every { second.remoteAddress } returns java.net.InetSocketAddress("192.0.2.22", 44000)
+        val source = PACK_ROOT + MIRROR_NAME
+        fun select(who: Player) = test.listener.mirrorOffer(who, UNIVERSAL, source, MIRROR_HASH, catalog)
+        select(player) shouldBe null
+        test.connect(player)
+        test.connect(second)
+        select(second) shouldBe null
+        test.listener.mirrorOffer(player, NATIVE, source, MIRROR_HASH, catalog) shouldBe null
+        test.listener.mirrorOffer(player, UNIVERSAL, source, "12".repeat(20), catalog) shouldBe null
+        val url = checkNotNull(select(player))
+        val info = offer(UNIVERSAL, url = url)
+        every { info.hash } returns ByteArray(20)
+        test.status(player, Status.SUCCESSFUL, null, info)
+        test.scheduler.pendingCount() shouldBe 2
+        every { info.hash } returns java.util.HexFormat.of().parseHex(MIRROR_HASH)
+        test.status(second, Status.SUCCESSFUL, null, info)
+        test.status(player, Status.SUCCESSFUL, null, offer(UNIVERSAL, url = "$url.evil"))
+        test.scheduler.pendingCount() shouldBe 2
+        test.status(player, Status.ACCEPTED, null, info)
+        test.status(player, Status.SUCCESSFUL, null, info)
+        test.scheduler.pendingCount() shouldBe 1
+        test.status(second, Status.SUCCESSFUL, null, offer(UNIVERSAL, url = source))
+        test.advance(240000)
+        test.kicks.size shouldBe 0
+    }
+
+    "failed mirror download retries the original once, unless the player already left" {
+        for (leave in listOf(false, true)) {
+            val test = PackTest(mirrorRoot(root, "retry-$leave"))
+            val player = test.player(773)
+            every { player.remoteAddress } returns java.net.InetSocketAddress("198.51.100.22", 44000)
+            test.connect(player)
+            val source = PACK_ROOT + MIRROR_NAME
+            val url = checkNotNull(test.listener.mirrorOffer(player, UNIVERSAL, source, MIRROR_HASH, readyMirror()))
+            val mirror = offer(UNIVERSAL, url = url)
+            val original = offer(UNIVERSAL, url = source)
+            val builder = mockk<ResourcePackInfo.Builder>()
+            val bytes = java.util.HexFormat.of().parseHex(MIRROR_HASH)
+            every { mirror.hash } returns bytes
+            every { mirror.asBuilder("$source#hash=$MIRROR_HASH") } returns builder
+            every { builder.setId(UNIVERSAL) } returns builder
+            every { builder.setHash(match { it.contentEquals(bytes) }) } returns builder
+            every { builder.build() } returns original
+            every { player.sendResourcePackOffer(original) } just Runs
+            test.status(player, Status.FAILED_DOWNLOAD, UNIVERSAL, mirror)
+            test.status(player, Status.FAILED_DOWNLOAD, UNIVERSAL, mirror)
+            if (leave) test.listener.onDisconnect(DisconnectEvent(player, DisconnectEvent.LoginStatus.SUCCESSFUL_LOGIN))
+            test.advance(100)
+            verify(exactly = if (leave) 0 else 1) { player.sendResourcePackOffer(original) }
+            test.kicks.size shouldBe 0
+            if (!leave) {
+                test.listener.mirrorOffer(player, UNIVERSAL, source, MIRROR_HASH, readyMirror()) shouldBe null
+                test.status(player, Status.FAILED_DOWNLOAD, UNIVERSAL, original)
+                test.onlyKick() shouldContain "Не удалось"
+            }
+        }
+    }
+
     "missing sender configuration blocks play without creating or changing another plugin's files" {
         val missing = root.resolve("missing")
         val test = PackTest(missing)
@@ -294,4 +359,11 @@ private class PackTest(root: Path, val scheduler: TestTaskScheduler = TestTaskSc
     }
 
     fun onlyKick(): String = PlainTextComponentSerializer.plainText().serialize(kicks.single())
+}
+
+private fun mirrorRoot(root: Path, key: String): Path {
+    val directory = Files.createDirectories(root.resolve(key).resolve("velocityresourcepacks"))
+    val config = Files.readString(root.resolve("velocityresourcepacks/config.yml"))
+    Files.writeString(directory.resolve("config.yml"), config.replace(UNIVERSAL_URL, PACK_ROOT + MIRROR_NAME))
+    return directory.parent
 }

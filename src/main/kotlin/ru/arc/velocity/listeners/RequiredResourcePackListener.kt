@@ -16,6 +16,8 @@ import ru.arc.config.ConfigFileSnapshot
 import ru.arc.core.ScheduledTask
 import ru.arc.core.TaskScheduler
 import java.nio.file.Path
+import java.time.Instant
+import java.util.HexFormat
 import java.util.IdentityHashMap
 import java.util.UUID
 
@@ -29,19 +31,26 @@ internal class RequiredResourcePackListener(
     private val log: Logger,
     private val elapsedMillis: () -> Long = { System.nanoTime() / 1_000_000L },
 ) : AutoCloseable {
+    private data class MirrorOffer(val url: String, val sha1: String) {
+        fun matches(info: ResourcePackInfo) = info.url.substringBefore('#') == url &&
+            info.hash?.let { HexFormat.of().formatHex(it) == sha1 } == true
+    }
+
     private data class Variant(val protocol: Int, val id: UUID, val url: String) {
-        fun matches(event: PlayerResourcePackStatusEvent): Boolean {
+        fun matches(event: PlayerResourcePackStatusEvent, mirror: MirrorOffer?): Boolean {
             // Velocity also fires events for unsolicited responses, with no associated offer.
             val info = event.packInfo ?: return false
             return info.originalOrigin == ResourcePackInfo.Origin.PLUGIN_ON_PROXY &&
                 info.id == id && (event.packId == null || event.packId == id) &&
-                info.url.substringBefore('#') == url
+                (info.url.substringBefore('#') == url || mirror?.matches(info) == true)
         }
     }
 
     private enum class Phase { OFFERED, LOADING, APPLIED }
     private class Visit(val pack: Variant, val phase: Phase, val deadline: Long, val applied: ResourcePackInfo? = null) {
         var timer: ScheduledTask? = null
+        var mirror: MirrorOffer? = null
+        var retried = false
     }
 
     private val variants = try {
@@ -80,12 +89,25 @@ internal class RequiredResourcePackListener(
         track(player, pack, Phase.OFFERED)
     }
 
+    // Bind the allowed URL to the actual connection. A later manifest update must not
+    // invalidate a download in progress, and a reconnect must not inherit the offer.
+    @Synchronized
+    fun mirrorOffer(player: Player, id: UUID, url: String, sha1: String, catalog: PackMirrorCatalog): String? {
+        val visit = visits[player] ?: return null
+        if (closed || visit.retried || visit.pack.id != id || visit.pack.url != url) return null
+        val target = catalog.target(player.remoteAddress.address, url, sha1, Instant.now()) ?: return null
+        val offer = MirrorOffer(target, sha1)
+        if (visit.mirror != offer) log.info("Classic pack route=mirror protocol={}", player.protocolVersion.protocol)
+        visit.mirror = offer
+        return target
+    }
+
     @Subscribe(order = PostOrder.FIRST, async = false)
     @Synchronized
     fun onStatus(event: PlayerResourcePackStatusEvent) {
         val player = event.player
         val visit = visits[player] ?: return
-        if (!visit.pack.matches(event)) return
+        if (!visit.pack.matches(event, visit.mirror)) return
         if (visit.phase != Phase.APPLIED && elapsedMillis() >= visit.deadline) {
             reject(player, TIMED_OUT, "timeout")
             return
@@ -97,7 +119,42 @@ internal class RequiredResourcePackListener(
             }
             Status.SUCCESSFUL -> {
                 visit.timer?.cancel()
-                visits[player] = Visit(visit.pack, Phase.APPLIED, 0L, event.packInfo)
+                if (visit.mirror?.matches(checkNotNull(event.packInfo)) == true) {
+                    log.info("Classic pack applied route=mirror protocol={}", player.protocolVersion.protocol)
+                }
+                visits[player] = Visit(visit.pack, Phase.APPLIED, 0L, event.packInfo).also {
+                    it.mirror = visit.mirror
+                    it.retried = visit.retried
+                }
+            }
+            Status.FAILED_DOWNLOAD -> {
+                val mirror = visit.mirror
+                val info = checkNotNull(event.packInfo)
+                if (mirror == null || !mirror.matches(info) || visit.retried || visit.phase == Phase.APPLIED) {
+                    reject(player, FAILED, event.status.name)
+                    return
+                }
+                // Retry a failed mirror download once, after Velocity finishes handling the first offer.
+                visit.mirror = null
+                visit.retried = true
+                track(player, visit.pack, Phase.OFFERED)
+                val pending = visits[player]
+                scheduler.runLater(1L) {
+                    synchronized(this) {
+                        if (visits[player] !== pending || !player.isActive) return@synchronized
+                        try {
+                            val original = info.asBuilder(visit.pack.url + "#hash=" + mirror.sha1)
+                                .setId(visit.pack.id)
+                                .setHash(HexFormat.of().parseHex(mirror.sha1))
+                                .build()
+                            player.sendResourcePackOffer(original)
+                            log.info("Classic pack download retry route=origin protocol={}", player.protocolVersion.protocol)
+                        } catch (failure: Exception) {
+                            log.warn("Cannot resend original resource pack ({})", failure.javaClass.simpleName)
+                            reject(player, FAILED, "retry_failed")
+                        }
+                    }
+                }
             }
             Status.DECLINED -> reject(player, DECLINED, event.status.name)
             else -> reject(player, FAILED, event.status.name)
@@ -107,7 +164,11 @@ internal class RequiredResourcePackListener(
     private fun track(player: Player, pack: Variant, phase: Phase) {
         val seconds = if (phase == Phase.LOADING) 180L else 60L
         val visit = Visit(pack, phase, elapsedMillis() + seconds * 1_000L)
-        visits.put(player, visit)?.timer?.cancel()
+        visits.put(player, visit)?.let { previous ->
+            previous.timer?.cancel()
+            visit.mirror = previous.mirror
+            visit.retried = previous.retried
+        }
         visit.timer = scheduler.runLater(seconds * 20L) {
             synchronized(this) {
                 if (visits[player] === visit) reject(player, TIMED_OUT, "timeout")
