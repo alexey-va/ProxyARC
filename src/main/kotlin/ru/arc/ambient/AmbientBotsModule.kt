@@ -138,7 +138,8 @@ internal class AmbientBots(
     @Synchronized
     fun diagnostics() = "ambientBots=${if (task == null) "cleanup" else "on"} " +
         "cast=${cast.visible.size} viewers=${viewers.size} deliveries=$deliveries errors=$errors " +
-        "fullTabs=$fullTabs dialogues=${settings.dialogues.size} names=${cast.visible.joinToString(",") { it.name }}"
+        "fullTabs=$fullTabs dialogues=${settings.dialogues.size} target=${cast.targetVisible} " +
+        "names=${cast.visible.joinToString(",") { it.name }}"
 
     @Synchronized
     override fun close() {

@@ -50,6 +50,26 @@ bounds allow a one-for-one swap when spare characters are available.
 The bundled `rotation-minutes` range is 6–13 minutes. The active server
 catalog can override the population, timing and dialogue settings.
 
+The optional `visible-by-hour-msk` map selects a target range by Moscow
+time (`Europe/Moscow`). Keys are two-digit starting hours from `'00'`
+through `'23'`. Start at midnight. Each pair stays in effect until the
+next key and must fit inside `min-visible` and `max-visible`. For example,
+with limits 3–9:
+
+```yaml
+visible-by-hour-msk:
+  '00': [3, 5]
+  '08': [4, 6]
+  '12': [5, 7]
+  '18': [7, 9]
+  '23': [5, 7]
+```
+
+Startup picks a count within the current band. Later changes take one
+ordinary rotation step at a time, so recent speakers can finish. The console
+debug field `target` shows the band used at the last rotation. Omitting the
+map preserves the all-day range. Chat and rotation timers use elapsed time.
+
 Departures are random. When possible, the next change avoids reversing the
 previous one. The participants in an exchange stay in Tab for the maximum
 configured chat interval after the last line. At capacity a rotation waits

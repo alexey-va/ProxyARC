@@ -5,6 +5,8 @@ import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.NamedTextColor.WHITE
 import ru.arc.chat.ExternalChatRenderer
 import ru.arc.config.Config
+import java.time.Instant
+import java.time.ZoneId
 import java.util.UUID
 import kotlin.random.Random
 
@@ -54,10 +56,13 @@ internal data class AmbientSettings(
     val characters: List<AmbientBot>,
     val dialoguePercent: Int = 0,
     val dialogues: List<List<AmbientLine>> = emptyList(),
+    val visibleByHour: List<IntRange> = emptyList(),
 ) {
     companion object {
         private val nickname = Regex("[A-Za-z0-9_]{3,16}")
         private val dialogueId = Regex("[A-Za-z0-9_-]{1,48}")
+
+        private val hourKey = Regex("[01][0-9]|2[0-3]")
 
         private fun validText(text: String) = text.length in 1..100 && text.none(Char::isISOControl)
 
@@ -83,10 +88,22 @@ internal data class AmbientSettings(
             val min = config.intOrNull("min-visible") ?: 0
             val max = config.intOrNull("max-visible") ?: 0
             require(min in 1..max && max <= minOf(12, characters.size)) { "Check min-visible and max-visible" }
-            fun minutes(key: String): IntRange {
+            fun range(key: String, allowed: IntRange): IntRange {
                 val pair = config.stringList(key).map { it.toIntOrNull() ?: 0 }
-                require(pair.size == 2 && pair[0] in 1..pair[1] && pair[1] <= 1440) { "Check $key (minutes)" }
+                require(pair.size == 2 && pair[0] in allowed && pair[1] in pair[0]..allowed.last) { "Check $key" }
                 return pair[0]..pair[1]
+            }
+            val schedule = "visible-by-hour-msk"
+            val hourly = if (!config.exists(schedule)) emptyList() else {
+                val starts = config.keys(schedule).associate { hour ->
+                    require(hourKey.matches(hour)) { "Check $schedule hour: $hour" }
+                    hour.toInt() to range("$schedule.$hour", min..max)
+                }
+                var current = requireNotNull(starts[0]) { "Missing $schedule.00" }
+                List(24) { hour ->
+                    current = starts[hour] ?: current
+                    current
+                }
             }
             val quiet = config.intOrNull("quiet-seconds") ?: 0
             require(quiet in 10..3600) { "Check quiet-seconds" }
@@ -110,15 +127,22 @@ internal data class AmbientSettings(
                 script
             }
             return AmbientSettings(
-                servers, min..max, minutes("rotation-minutes"), minutes("chat-minutes"), quiet, characters,
-                percent, dialogues,
+                servers, min..max, range("rotation-minutes", 1..1440), range("chat-minutes", 1..1440), quiet, characters,
+                percent, dialogues, hourly,
             )
         }
     }
 }
 
 /** Driven by elapsed seconds, once per proxy. A late refresh never replays missed messages. */
-internal class AmbientCast(private val settings: AmbientSettings, private val random: Random = Random.Default) {
+internal class AmbientCast(
+    private val settings: AmbientSettings,
+    private val random: Random = Random.Default,
+    private val wallTime: () -> Instant = Instant::now,
+) {
+    private val moscow = ZoneId.of("Europe/Moscow")
+    var targetVisible = settings.visible
+        private set
     private val active = mutableListOf<AmbientBot>()
     val visible: List<AmbientBot> get() = active
     private var nextRotation = 0L
@@ -152,9 +176,9 @@ internal class AmbientCast(private val settings: AmbientSettings, private val ra
     private fun rotate(now: Long, available: List<AmbientBot>) {
         val leaving = active.filter { now >= (stayUntil[it] ?: Long.MIN_VALUE) }.pickChange()
         val arrival = available.pickChange()
-        val canJoin = arrival != null && active.size < settings.visible.last
+        val canJoin = arrival != null && active.size < targetVisible.last
         when {
-            leaving != null && active.size > settings.visible.first && (!canJoin || random.nextBoolean()) -> {
+            leaving != null && active.size > targetVisible.first && (!canJoin || random.nextBoolean()) -> {
                 active.remove(leaving)
                 lastChange = leaving
             }
@@ -163,7 +187,7 @@ internal class AmbientCast(private val settings: AmbientSettings, private val ra
                 lastChange = arrival
             }
             // Only a fixed-size roster can require a simultaneous swap.
-            leaving != null && arrival != null -> {
+            targetVisible.first == targetVisible.last && leaving != null && arrival != null -> {
                 active.remove(leaving)
                 active.add(arrival)
                 lastChange = leaving
@@ -174,12 +198,19 @@ internal class AmbientCast(private val settings: AmbientSettings, private val ra
     fun advance(now: Long, occupied: Set<String>, lastChat: Long? = null, hasAudience: Boolean = true): AmbientSpeech? {
         active.removeAll { it.name.lowercase() in occupied }
         val starting = active.isEmpty()
+        // Only a collision below the global floor needs immediate backfill. A new time
+        // band takes effect one arrival or departure at a time on the existing timer.
         if (starting || active.size < settings.visible.first || now >= nextRotation) {
+            targetVisible = if (settings.visibleByHour.isEmpty()) {
+                settings.visible
+            } else {
+                settings.visibleByHour[wallTime().atZone(moscow).hour]
+            }
             val available = settings.characters.filter {
                 it !in active && it.name.lowercase() !in occupied
             }
             if (starting) {
-                active.addAll(available.shuffled(random).take(settings.visible.random(random)))
+                active.addAll(available.shuffled(random).take(targetVisible.random(random)))
                 nextChat = null
                 reply = null
             } else if (active.size < settings.visible.first) {

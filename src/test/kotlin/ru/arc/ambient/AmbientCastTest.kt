@@ -9,6 +9,7 @@ import net.kyori.adventure.text.format.NamedTextColor.WHITE
 import ru.arc.config.Config
 import ru.arc.util.TextUtils
 import java.nio.file.Files
+import java.time.Instant
 import kotlin.random.Random
 
 class AmbientCastTest : FreeSpec({
@@ -19,6 +20,7 @@ class AmbientCastTest : FreeSpec({
             val settings = checkNotNull(AmbientSettings.read(config))
             settings.servers shouldBe setOf("spawn", "survival")
             settings.visible shouldBe (2..4)
+            settings.visibleByHour.isEmpty() shouldBe true
             settings.characters.map { it.id }.distinct().size shouldBe 10
             settings.characters.flatMap { it.lines }.distinct().size shouldBe 60
             settings.dialoguePercent shouldBe 25
@@ -58,6 +60,13 @@ class AmbientCastTest : FreeSpec({
         for ((key, value) in listOf(
             "characters.SUXAR9K.rank" to "Рыцарь", "max-visible" to 11,
             "chat-minutes" to listOf(0, 9), "rotation-minutes" to listOf(7, 6),
+            "visible-by-hour-msk" to mapOf("18" to listOf(2, 4)),
+            "visible-by-hour-msk" to mapOf("00" to listOf(2, 4), "24" to listOf(2, 3)),
+            "visible-by-hour-msk" to mapOf("00" to listOf(2, 4), "8" to listOf(2, 3)),
+            "visible-by-hour-msk" to mapOf("00" to listOf(1, 3)),
+            "visible-by-hour-msk" to mapOf("00" to listOf(3, 5)),
+            "visible-by-hour-msk" to mapOf("00" to listOf(4, 2)),
+            "visible-by-hour-msk" to mapOf("00" to listOf(2)),
             "quiet-seconds" to -1, "servers" to emptyList<String>(),
             "characters.rikkoV.lines" to listOf("один", "два\nтри"),
             "characters.rikkoV.lines" to listOf("ага", "ага"),
@@ -74,6 +83,79 @@ class AmbientCastTest : FreeSpec({
                 shouldThrow<IllegalArgumentException> { AmbientSettings.read(config) }
             }
         }
+    }
+
+    "Moscow time selects the correct band at startup, including midnight and unordered keys" {
+        withCatalog { config ->
+            config.setBoolean("enabled", true)
+            config.setInt("min-visible", 3)
+            config.setInt("max-visible", 9)
+            config.setStructured("visible-by-hour-msk", mapOf(
+                "18" to listOf(7, 9), "08" to listOf(4, 6), "00" to listOf(3, 5),
+                "23" to listOf(5, 7), "12" to listOf(5, 7),
+            ))
+            val settings = checkNotNull(AmbientSettings.read(config))
+            val midnight = Instant.parse("2026-12-30T21:00:00Z")
+            for ((hour, expected) in listOf(
+                -1 to 5..7, 0 to 3..5, 7 to 3..5, 8 to 4..6, 11 to 4..6,
+                12 to 5..7, 17 to 5..7, 18 to 7..9, 22 to 7..9, 23 to 5..7, 24 to 3..5,
+            )) {
+                val cast = AmbientCast(settings, Random(45)) { midnight.plusSeconds(hour * 3600L) }
+                cast.advance(0, emptySet(), hasAudience = false)
+                cast.targetVisible shouldBe expected
+                (cast.visible.size in expected) shouldBe true
+            }
+        }
+    }
+
+    "a wall clock jump never bulk-adds, bulk-removes or catches up missed rotations" {
+        withCatalog { config ->
+            config.setBoolean("enabled", true)
+            val settings = checkNotNull(AmbientSettings.read(config)).copy(
+                visible = 3..9, rotationMinutes = 1..1,
+                visibleByHour = List(24) { if (it == 18) 7..9 else 3..5 },
+            )
+            var wall = Instant.parse("2026-12-31T14:59:59Z")
+            val cast = AmbientCast(settings, Random(67)) { wall }
+            fun advance(t: Long): Int {
+                cast.advance(t, emptySet(), hasAudience = false) shouldBe null
+                return cast.visible.size
+            }
+            val start = advance(0)
+            wall = wall.plusSeconds(1)
+            advance(59) shouldBe start
+            var count = start
+            var tick = 60L
+            while (count < 7) {
+                advance(tick) shouldBe count + 1
+                count++
+                tick += 60
+            }
+            wall = Instant.parse("2027-01-01T00:00:00Z")
+            advance(7200) shouldBe 6
+            advance(7200) shouldBe 6
+            advance(7260) shouldBe 5
+        }
+    }
+
+    "a scheduled decline at midnight leaves a conversation intact until the speakers can leave" {
+        val settings = conversationSettings().copy(
+            visible = 1..2, visibleByHour = List(24) { if (it == 23) 2..2 else 1..1 },
+        )
+        var elapsed = 0L
+        val start = Instant.parse("2026-12-31T20:58:00Z")
+        val cast = AmbientCast(settings, Random(8)) { start.plusSeconds(elapsed) }
+        cast.advance(0, emptySet())
+        val heard = (105L..150L step 5).mapNotNull {
+            elapsed = it
+            cast.advance(elapsed, emptySet())?.line?.text
+        }
+        heard shouldBe listOf("начало", "ответ", "конец")
+        cast.targetVisible shouldBe (1..1)
+        cast.visible.size shouldBe 2
+        elapsed = 240
+        cast.advance(elapsed, emptySet(), hasAudience = false)
+        cast.visible.size shouldBe 1
     }
 
     "variable attendance changes one profile at a time without instantly reversing the previous change" {
