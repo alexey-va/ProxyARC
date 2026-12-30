@@ -1,5 +1,8 @@
 package ru.arc.core.modules
 
+import ru.arc.ambient.AmbientBotsModule
+import ru.arc.ambient.AmbientPing
+import ru.arc.ambient.AmbientTabOnline
 import ru.arc.core.PluginModule
 import ru.arc.core.ScheduledTask
 import ru.arc.core.Tasks
@@ -41,6 +44,7 @@ object ListenersModule : PluginModule {
     fun mirrorReady() = mirror?.ready()
     private var requiredPack: RequiredResourcePackListener? = null
     private var seatNameTags: AutoCloseable? = null
+    private var tabOnline: AutoCloseable? = null
     private val registeredListeners = mutableListOf<Any>()
 
     override fun init() {
@@ -89,6 +93,7 @@ object ListenersModule : PluginModule {
         register(packs)
         mirror = PackMirror.start(server, plugin, packs, Tasks.scheduler, Velocity.requireLogger())
         register(ChatListener(firstJoinData))
+        register(AmbientPing(AmbientBotsModule::listed))
         register(RestartKickListener())
         register(ConnectionDiagnosticsListener(Velocity.requireLogger(), Velocity.isShuttingDown::get))
         register(CommandVisibilityListener())
@@ -99,8 +104,14 @@ object ListenersModule : PluginModule {
                 seatNameTags = seats
                 server.channelRegistrar.register(SEAT_NAME_TAG_CHANNEL)
                 register(seats)
+                tabOnline = AmbientTabOnline(me.neznamy.tab.api.TabAPI.getInstance()) {
+                    maxOf(server.playerCount, Velocity.playerListAnnouncer?.snapshot()?.size ?: 0) +
+                        AmbientBotsModule.listed().size
+                }
             } catch (missing: ClassNotFoundException) {
-                Velocity.requireLogger().warn("TAB API is unavailable for player seat nametags", missing)
+                Velocity.requireLogger().warn("TAB API is unavailable for nametags and online display", missing)
+            } catch (unavailable: IllegalStateException) {
+                Velocity.requireLogger().warn("Could not register the TAB online display", unavailable)
             }
         }
     }
@@ -125,6 +136,8 @@ object ListenersModule : PluginModule {
             seats.close()
         }
         seatNameTags = null
+        tabOnline?.close()
+        tabOnline = null
         server?.channelRegistrar?.unregister(ArcEventsChatIsolation.CHANNEL)
         eventsChatIsolation = null
         Velocity.eventsChatIsolation = null

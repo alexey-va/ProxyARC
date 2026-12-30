@@ -10,7 +10,7 @@ import java.nio.file.Files
 import kotlin.random.Random
 
 class AmbientCastTest : FreeSpec({
-    "the bundled cast is off, and enabling it loads ten labelled personas and sixty literal lines" {
+    "the bundled cast is off, and enabling it loads ten personas and sixty literal lines" {
         withCatalog { config ->
             AmbientSettings.read(config) shouldBe null
             config.setBoolean("enabled", true)
@@ -19,15 +19,16 @@ class AmbientCastTest : FreeSpec({
             settings.visible shouldBe (2..4)
             settings.characters.map { it.id }.distinct().size shouldBe 10
             settings.characters.flatMap { it.lines }.distinct().size shouldBe 60
-            settings.dialoguePercent shouldBe 50
-            settings.dialogues.size shouldBe 18
-            settings.dialogues.flatten().size shouldBe 45
+            settings.dialoguePercent shouldBe 25
+            settings.dialogues.size shouldBe 30
+            settings.dialogues.flatten().size shouldBe 78
+            val texts = settings.characters.flatMap { it.lines } + settings.dialogues.flatten().map { it.text }
+            texts.all { it == it.lowercase() && it.none { c -> c in ".,…" } } shouldBe true
             for (bot in settings.characters) {
-                TextUtils.plain(bot.tabName) shouldBe "[бот] ${bot.rank} ${bot.name}"
-                bot.profile.name.startsWith("Bot_") shouldBe true
-                bot.profile.name shouldNotBe bot.name
+                TextUtils.plain(bot.tabName) shouldBe "${bot.rank} ${bot.name}"
+                bot.profile.name shouldBe bot.name
                 val chat = bot.message("<red>привет")
-                TextUtils.plain(chat) shouldBe "[бот] ${bot.name} › <red>привет"
+                TextUtils.plain(chat) shouldBe "${bot.name} › <red>привет"
                 chat.children().first().hoverEvent()?.value() shouldBe bot.tabName
             }
         }
@@ -78,7 +79,7 @@ class AmbientCastTest : FreeSpec({
                 old = visible
                 if (speech != null) {
                     val (speaker, line) = speech.line
-                    (t - lastSpeech in 540L..1020L) shouldBe true
+                    (t - lastSpeech in 60L..420L) shouldBe true
                     (speaker in visible && line in speaker.lines) shouldBe true
                     speaker shouldNotBe previous
                     previous = speaker
@@ -92,7 +93,7 @@ class AmbientCastTest : FreeSpec({
         }
     }
 
-    "six rotating names share the original interval and only visible participants can answer" {
+    "six rotating names average one line per three minutes and only visible participants can answer" {
         withCatalog { config ->
             config.setBoolean("enabled", true)
             config.setInt("min-visible", 6)
@@ -104,14 +105,16 @@ class AmbientCastTest : FreeSpec({
             var lastLine = 0L
             var previous: AmbientSpeech? = null
             val sizes = mutableSetOf<Int>()
+            val gaps = mutableListOf<Long>()
             for (t in 0L..86400L step 5) {
                 val speech = cast.advance(t, emptySet())
                 cast.visible.distinct().size shouldBe 6
                 seen.addAll(cast.visible)
                 if (speech == null) continue
+                gaps.add(t - lastLine)
                 speech.lines.all { it.speaker in cast.visible } shouldBe true
                 if (speech.previous == null) {
-                    (t - lastStart in 540L..1020L) shouldBe true
+                    (t - lastStart in 60L..420L) shouldBe true
                     lastStart = t
                     sizes.add(speech.lines.size)
                 } else {
@@ -124,6 +127,8 @@ class AmbientCastTest : FreeSpec({
             }
             seen.size shouldBe 10
             sizes shouldBe setOf(1, 2, 3)
+            (gaps.average() in 155.0..205.0) shouldBe true
+            (gaps.min() <= 20 && gaps.max() >= 360) shouldBe true
         }
     }
 

@@ -46,30 +46,32 @@ The report uses existing local state and never sends test traffic.
 **disabled by default**. When enabled on a proxy, it shows 2–4 fictional
 characters to viewers on Spawn and Survival. Set both `min-visible` and
 `max-visible` to 6 for six rotating characters. Every 6–13 minutes one
-character joins, leaves or swaps with another. The entire cast shares one
-9–17 minute chat interval per proxy. Any local player chat or recorded
+character joins, leaves or swaps with another. Chat timing is shared by the
+entire cast on each proxy. Any local player chat or recorded
 global chat in the preceding 90 seconds skips that turn.
 
-Each turn has a 50% chance of starting a dialogue instead of a single line.
-Each script under `dialogues` contains two or three alternating lines in
-`'nickname: text'` format. Only currently visible characters can participate.
-The least recently used eligible script takes priority. If none fits, the cast
-uses a single line. Set `dialogue-percent` to 0 to disable dialogues. Catalogs
-without that key keep their original single-line behavior.
+Each turn has a 25% chance of starting a dialogue. The 1–7 minute interval
+between starts and the 10–20 second gaps within a dialogue average about
+one line every three minutes across the cast. The catalog contains 30
+two- or three-line scripts, written as `'nickname: text'`. The least
+recently used eligible script takes priority. If none fits, the cast uses
+a single line. Set `dialogue-percent` to 0 for singles only.
 
-Replies follow 10–20 seconds apart. Player chat, a missing speaker, an empty
-audience or a delayed timer can interrupt the exchange. A viewer who missed
-a line or switched servers will not receive the rest. No chat is replayed.
+Player chat, a missing speaker, an empty audience or a delayed timer can
+interrupt an exchange. Viewers who missed a line or switched servers will
+not receive the rest. No chat is replayed. Tab shows `Ранг Ник` and chat shows
+`Ник › реплика` with the rank on hover. The contents are plain text.
 
-Tab shows `[бот] Ранг Ник`. Chat shows `[бот] Ник › реплика` with the rank
-on nickname hover. Display names, rank titles and lines are plain text. The
-label is fixed. These entries never create accounts, grant permissions, occupy
-server slots or enter server-list counts, presence, player chat history,
-Discord or Telegram. The module leaves tab slots to real players first and
-suppresses names already in the local roster or the viewer's listed profiles.
-A secondary proxy cannot detect a name present only on the primary and absent
-from that viewer's list. Event isolation, ignore-all and the client's chat
-visibility are respected.
+The public Minecraft server list includes the active names in the sample
+and count. Disable MiniMOTD's extra player count on this proxy. TAB exposes
+`%rc_display_online%` to its compatibility footer and
+`%tab_placeholder_rc_display_online%` to the personal ARC footer via TAB-Bridge.
+The cast stays available for pings with no viewers. Only live connections
+count toward actual slots, admin diagnostics, presence and restart decisions.
+No accounts, permissions, player chat history or bridge messages are created.
+Real profiles take precedence in Tab. A secondary proxy cannot detect a name
+present only on the primary and absent from that viewer's list. Event isolation,
+ignore-all and chat visibility are respected.
 
 The plugin copies the bundled catalog to `plugins/proxyarc/modules/ambient-bots.yml`
 on first start. Apply changes with `/proxyarc reload`. Disabling the feature

@@ -8,15 +8,14 @@ import ru.arc.config.Config
 import java.util.UUID
 import kotlin.random.Random
 
-/** Display-only identity. Never use an offline-player UUID or a player's name for tab completion. */
+/** The profile is display-only, with an ID outside the offline-player namespace. */
 internal class AmbientBot(val name: String, val rank: String, val lines: List<String>) {
     val id: UUID = UUID.nameUUIDFromBytes("ProxyARC:ambient:${name.lowercase()}".toByteArray())
-    val profile = GameProfile(id, "Bot_${id.toString().take(8)}", emptyList())
-    private val marker = Component.text("[бот] ", GRAY)
+    val profile = GameProfile(id, name, emptyList())
     private val nickname = Component.text(name, TextColor.color(0x72B8E6))
-    val tabName: Component = marker.append(Component.text("$rank ", TextColor.color(0xE6C687))).append(nickname)
+    val tabName: Component = Component.text("$rank ", TextColor.color(0xE6C687)).append(nickname)
 
-    fun message(line: String): Component = marker.append(nickname.hoverEvent(tabName))
+    fun message(line: String): Component = Component.empty().append(nickname.hoverEvent(tabName))
         .append(Component.text(" › ", GRAY))
         .append(Component.text(line, TextColor.color(0xCFE7FF)))
 }
@@ -109,7 +108,7 @@ internal class AmbientCast(private val settings: AmbientSettings, private val ra
     private val active = mutableListOf<AmbientBot>()
     val visible: List<AmbientBot> get() = active
     private var nextRotation = 0L
-    private var nextChat = 0L
+    private var nextChat: Long? = null
     private var lastSpeaker: AmbientBot? = null
     private val remaining = mutableMapOf<AmbientBot, ArrayDeque<String>>()
     private val lastLine = mutableMapOf<AmbientBot, String>()
@@ -120,6 +119,7 @@ internal class AmbientCast(private val settings: AmbientSettings, private val ra
 
     fun idle() {
         active.clear()
+        nextChat = null
         reply = null
     }
 
@@ -127,16 +127,17 @@ internal class AmbientCast(private val settings: AmbientSettings, private val ra
     private fun delaySeconds(minutes: IntRange): Long =
         random.nextLong(minutes.first * 60L, minutes.last * 60L + 1)
 
-    fun advance(now: Long, occupied: Set<String>, lastChat: Long? = null): AmbientSpeech? {
-        active.removeAll { it.name.lowercase() in occupied || it.profile.name.lowercase() in occupied }
+    fun advance(now: Long, occupied: Set<String>, lastChat: Long? = null, hasAudience: Boolean = true): AmbientSpeech? {
+        active.removeAll { it.name.lowercase() in occupied }
         val starting = active.isEmpty()
         if (starting || active.size < settings.visible.first || now >= nextRotation) {
             val available = settings.characters.filter {
-                it !in active && it.name.lowercase() !in occupied && it.profile.name.lowercase() !in occupied
+                it !in active && it.name.lowercase() !in occupied
             }
             if (starting) {
                 active.addAll(available.shuffled(random).take(settings.visible.random(random)))
-                nextChat = now + delaySeconds(settings.chatMinutes)
+                nextChat = null
+                reply = null
             } else if (active.size < settings.visible.first) {
                 active.addAll(available.shuffled(random).take(settings.visible.first - active.size))
             } else {
@@ -153,6 +154,17 @@ internal class AmbientCast(private val settings: AmbientSettings, private val ra
             }
             nextRotation = now + delaySeconds(settings.rotationMinutes)
         }
+        // The public roster rotates even on an empty proxy. Chat only starts with a viewer.
+        if (!hasAudience || active.isEmpty()) {
+            nextChat = null
+            reply = null
+            return null
+        }
+        val due = nextChat
+        if (due == null) {
+            nextChat = now + delaySeconds(settings.chatMinutes)
+            return null
+        }
         val pending = reply
         if (pending != null) {
             when {
@@ -162,7 +174,7 @@ internal class AmbientCast(private val settings: AmbientSettings, private val ra
                 else -> return null
             }
         }
-        if (active.isEmpty() || now < nextChat) return null
+        if (now < due) return null
         nextChat = now + delaySeconds(settings.chatMinutes)
         if (lastChat != null && now - lastChat < settings.quietSeconds) return null
         if (settings.dialoguePercent > 0 && random.nextInt(100) < settings.dialoguePercent) {

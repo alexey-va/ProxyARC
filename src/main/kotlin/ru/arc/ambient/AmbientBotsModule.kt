@@ -48,6 +48,7 @@ internal object AmbientBotsModule : PluginModule {
     }
 
     fun noteChat() = runtime?.noteChat()
+    fun listed(): List<AmbientBot> = runtime?.listed.orEmpty()
     fun status() = runtime?.status() ?: if (invalid) "ошибка" else "выключены"
     fun diagnostics() = runtime?.diagnostics() ?: "ambientBots=off invalidConfig=$invalid"
 }
@@ -62,7 +63,9 @@ internal class AmbientBots(
     private val cast = AmbientCast(settings)
     private val viewers = mutableMapOf<UUID, Viewer>()
     private var task: ScheduledTask? = null
-    @Volatile private var lastChat = nowSeconds()
+    @Volatile private var lastChat: Long? = null
+    @Volatile var listed: List<AmbientBot> = emptyList()
+        private set
     private var deliveries = 0L
     private var errors = 0L
     private var fullTabs = 0
@@ -99,14 +102,10 @@ internal class AmbientBots(
                 }
             }
         }
-        if (viewers.isEmpty()) {
-            cast.idle()
-            return
-        }
-
         Velocity.playerListAnnouncer?.snapshot()?.forEach { occupied.add(it.username.lowercase()) }
         val now = nowSeconds()
-        val speech = cast.advance(now, occupied, lastChat)
+        val speech = cast.advance(now, occupied, lastChat, viewers.isNotEmpty())
+        listed = cast.visible.toList()
         val message = speech?.line?.let { (speaker, text) -> speaker.message(text) }
         for (view in viewers.values) safely {
             val player = view.player
@@ -115,7 +114,7 @@ internal class AmbientBots(
             if (cast.visible.isNotEmpty() && cast.visible.all(view::visible)) fullTabs++
             if (speech != null && message != null && view.canHear(speech) &&
                 player.playerSettings.chatMode == PlayerSettings.ChatMode.SHOWN &&
-                nowSeconds() - lastChat >= settings.quietSeconds
+                lastChat?.let { nowSeconds() - it >= settings.quietSeconds } != false
             ) {
                 player.sendMessage(message)
                 view.heard = speech
@@ -145,6 +144,7 @@ internal class AmbientBots(
         task?.cancel()
         task = null
         cast.idle()
+        listed = emptyList()
         // A transfer can invalidate TAB during removal. Re-read entry identity before a single retry.
         // On persistent failure, retain only unresolved viewers for the next administrative reload.
         repeat(2) {
@@ -183,7 +183,7 @@ internal class AmbientBots(
                 val entries = tab.entries
                 val others = entries.filter { owned[it.profile.id] !== it && it.isListed }
                 cast.filter { bot ->
-                    others.none { it.profile.name.equals(bot.name, true) || it.profile.name.equals(bot.profile.name, true) }
+                    others.none { it.profile.name.equals(bot.name, true) }
                 }.take((80 - others.size).coerceAtLeast(0))
             }
             var removalFailure: RuntimeException? = null
