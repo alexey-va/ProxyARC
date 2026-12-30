@@ -5,6 +5,8 @@ import ru.arc.config.EmptyConfig
 import ru.arc.config.ProxyConfigs
 import java.net.URI
 
+private const val DEFAULT_MINECRAFT_CHAT_FORMAT = "<dark_aqua>Сайт</dark_aqua> <gray>%player_name% <dark_gray>» <white>%message%"
+
 open class PortalBridgeConfig(
     private val config: Config,
 ) {
@@ -28,11 +30,7 @@ open class PortalBridgeConfig(
         get() = config.durationTicks("outbound.poll-interval", 40L).coerceIn(20L, 1_200L)
 
     open val outboundMinecraftFormat: String
-        get() =
-            config.string(
-                "outbound.minecraft-format",
-                "<dark_aqua>Сайт</dark_aqua> <dark_gray>| <gray>%player_name% <dark_gray>» <white>%message%",
-            ).trim()
+        get() = config.string("outbound.minecraft-format", DEFAULT_MINECRAFT_CHAT_FORMAT).trim()
 
     open val outboundExternalFormat: String
         get() = config.string("outbound.external-format", "%player_name% » %message%").trim()
@@ -74,8 +72,7 @@ internal class TestPortalBridgeConfig(
     override val presenceIntervalTicks: Long = 1_200L,
     override val identityIntervalTicks: Long = 600L,
     override val outboundPollIntervalTicks: Long = 40L,
-    override val outboundMinecraftFormat: String =
-        "<dark_aqua>Сайт</dark_aqua> <dark_gray>| <gray>%player_name% <dark_gray>» <white>%message%",
+    override val outboundMinecraftFormat: String = DEFAULT_MINECRAFT_CHAT_FORMAT,
     override val outboundExternalFormat: String = "%player_name% » %message%",
     override val connectTimeoutMillis: Long = 5_000L,
     override val requestTimeoutMillis: Long = 8_000L,

@@ -4,6 +4,9 @@ import io.kotest.core.spec.style.FreeSpec
 import io.kotest.matchers.shouldBe
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
+import ru.arc.config.Config
+import ru.arc.config.EmptyConfig
+import java.nio.file.Files
 import java.util.UUID
 
 class PortalOutboundChatTest : FreeSpec({
@@ -28,17 +31,16 @@ class PortalOutboundChatTest : FreeSpec({
     }
 
     "game delivery treats portal content as literal text and fans out after Minecraft accepts it" {
+        val root = Files.createTempDirectory("portal-chat-format")
+        val config = PortalBridgeConfig(Config(root, "modules/portal-bridge.yml"))
+        config.outboundMinecraftFormat shouldBe PortalBridgeConfig(EmptyConfig).outboundMinecraftFormat
         val minecraft = mutableListOf<Component>()
         val senderIds = mutableListOf<UUID>()
         val discord = RecordingCommunitySink()
         val telegram = RecordingCommunitySink()
         val delivery =
             PortalOutboundChatDelivery(
-                formatter =
-                    PortalOutboundChatFormatter(
-                        "<dark_aqua>Сайт</dark_aqua> <dark_gray>| <gray>%player_name% <dark_gray>» <white>%message%",
-                        "%player_name% » %message%",
-                    ),
+                formatter = PortalOutboundChatFormatter(config.outboundMinecraftFormat, config.outboundExternalFormat),
                 minecraft = PortalMinecraftChatSink { message, senderId ->
                     minecraft += message
                     senderIds += senderId
@@ -53,9 +55,15 @@ class PortalOutboundChatTest : FreeSpec({
 
         senderIds shouldBe listOf(game.authorUuid)
         PlainTextComponentSerializer.plainText().serialize(minecraft.single()) shouldBe
-            "Сайт | Explorer » <red>@everyone</red>"
+            "Сайт Explorer » <red>@everyone</red>"
         discord.game.single() shouldBe "Explorer » <red>@everyone</red>"
         telegram.game.single() shouldBe "Explorer » <red>@everyone</red>"
+    }
+
+    "custom Minecraft templates and message text keep their own pipes" {
+        val formatter = PortalOutboundChatFormatter("Web | %player_name% » %message%", "%player_name% » %message%")
+        PlainTextComponentSerializer.plainText().serialize(formatter.minecraft("Explorer", "left | right")) shouldBe
+            "Web | Explorer » left | right"
     }
 
     "game delivery remains pending when the Minecraft sink is unavailable" {

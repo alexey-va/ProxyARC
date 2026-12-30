@@ -3,10 +3,38 @@ package ru.arc.chat
 import io.kotest.core.spec.style.FreeSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import net.kyori.adventure.text.Component
+import ru.arc.config.EmptyConfig
+import ru.arc.util.TextUtils
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 
 class ProxyGlobalChatServiceTest : FreeSpec({
+    "Codex has one space after the global icon and keeps literal pipes in every delivery" {
+        val minecraft = mutableListOf<Component>()
+        val discord = mutableListOf<String>()
+        val telegram = mutableListOf<String>()
+        val delivery = VelocityProxyGlobalChatDelivery(
+            renderer = ExternalChatRenderer(configProvider = { EmptyConfig }),
+            configProvider = { EmptyConfig },
+            minecraftSink = {
+                minecraft += it
+                1
+            },
+            discordSink = discord::add,
+            telegramSink = {
+                telegram += it
+                CompletableFuture.completedFuture(null)
+            },
+        )
+
+        delivery.send("left | right").join()
+
+        TextUtils.plain(minecraft.single()) shouldBe "\uE514 Codex left | right"
+        discord.single() shouldBe "**Codex** » left | right"
+        telegram.single() shouldBe "Codex » left | right"
+    }
+
     "global observer receives every source once before external fanout and ignores replay or blank chat" {
         val observed = mutableListOf<ProxyGlobalChatRecord>()
         val service = ProxyGlobalChatService(instanceId = INSTANCE_A, onRecord = observed::add)

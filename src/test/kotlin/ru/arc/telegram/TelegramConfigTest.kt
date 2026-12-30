@@ -4,6 +4,7 @@ import io.kotest.core.spec.style.FreeSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import ru.arc.config.ConfigManager
+import ru.arc.config.EmptyConfig
 import ru.arc.config.ProxyConfigs
 import java.nio.file.Files
 
@@ -54,7 +55,8 @@ class TelegramConfigTest : FreeSpec({
         val config = TelegramConfig.load(root)
 
         config.chatFormat shouldBe
-            "<white></white>󰼑 <dark_gray>| <gray>%sender% <dark_gray>» <white>%message%"
+            "<white></white>󰼑 <gray>%sender% <dark_gray>» <white>%message%"
+        config.chatFormat shouldBe TelegramConfig(EmptyConfig).chatFormat
     }
 
     "legacy chat id and topics remain valid fallbacks" {

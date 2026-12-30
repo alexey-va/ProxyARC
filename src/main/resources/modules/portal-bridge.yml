@@ -7,7 +7,7 @@ presence-interval: 60s
 identity-interval: 30s
 outbound:
   poll-interval: 2s
-  minecraft-format: "<dark_aqua>Сайт</dark_aqua> <dark_gray>| <gray>%player_name% <dark_gray>» <white>%message%"
+  minecraft-format: "<dark_aqua>Сайт</dark_aqua> <gray>%player_name% <dark_gray>» <white>%message%"
   external-format: "%player_name% » %message%"
 skins:
   # Before enabling on Velocity, apply SkinsRestorer's api.mineskinSecretSkins: true

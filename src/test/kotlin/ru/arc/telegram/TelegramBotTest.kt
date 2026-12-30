@@ -460,7 +460,7 @@ class TelegramBotTest : FreeSpec({
         relay.discordChat shouldBe "**%message%** » <click:run_command:'/op me'>hello</click>"
         relay.minecraftSender shouldBe null
         PlainTextComponentSerializer.plainText().serialize(relay.minecraftChat) shouldBe
-            "󰼑 | %message% » <click:run_command:'/op me'>hello</click>"
+            "󰼑 %message% » <click:run_command:'/op me'>hello</click>"
         relay.generalCalls shouldBe 0
         bot.close()
     }
@@ -579,7 +579,7 @@ class TelegramBotTest : FreeSpec({
             }
             bot.onUpdateReceived(update)
             PlainTextComponentSerializer.plainText().serialize(relay.minecraftChat) shouldBe
-                "󰼑 | Alex » hello @everyone"
+                "󰼑 Alex » hello @everyone"
             relay.discordChat shouldBe null
             scheduler.executeImmediate()
             relay.discordChat shouldBe "**Alex** » **hello** ＠everyone"
@@ -1079,7 +1079,7 @@ class TelegramBotTest : FreeSpec({
         relay.discordChat shouldBe "**PlayerOne** » hello"
         relay.minecraftSender shouldBe playerUuid
         PlainTextComponentSerializer.plainText().serialize(relay.minecraftChat) shouldBe
-            "󰼑 | [VIP] PlayerOne » hello"
+            "󰼑 [VIP] PlayerOne » hello"
         identity.findByTelegramUserId(777L)?.telegramUsername shouldBe "changed_username"
         bot.close()
     }

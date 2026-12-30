@@ -23,13 +23,14 @@ class DiscordChatConfigTest : FreeSpec({
         val config = DiscordChatConfig.load(root).also(DiscordChatConfig::validate)
 
         config.minecraftFormat shouldBe
-            "<white></white>󰼑 <dark_gray>| <gray>%player_name% <dark_gray>» <white>%message%"
+            "<white></white>󰼑 <gray>%player_name% <dark_gray>» <white>%message%"
+        config.minecraftReplyFormat shouldBe DiscordChatConfig(EmptyConfig).minecraftReplyFormat
         PlainTextComponentSerializer.plainText().serialize(
             config.minecraftMessage("GrocerMC", Component.text("123")),
-        ) shouldBe "󰼑 | GrocerMC » 123"
+        ) shouldBe "󰼑 GrocerMC » 123"
         PlainTextComponentSerializer.plainText().serialize(
             config.minecraftReplyMessage("GrocerMC", "Alex", "старое", Component.text("123")),
-        ) shouldBe "󰼑 | GrocerMC ← 123"
+        ) shouldBe "󰼑 GrocerMC ← 123"
     }
 
     "renders Telegram placeholders in one pass" {
@@ -45,7 +46,7 @@ class DiscordChatConfigTest : FreeSpec({
             metaProvider = { CompletableFuture.completedFuture(ExternalChatMeta("&6[VIP]")) },
             configProvider = { EmptyConfig },
         )
-        val text = "<red>literal</red>"
+        val text = "<red>literal | text</red>"
         val body = Component.text(text).append(Component.text(" link", NamedTextColor.AQUA))
         val normal = renderer.render(UUID.randomUUID(), "PlayerOne", body) { sender, message ->
             config.minecraftMessage("PlayerOne", message, sender)
@@ -55,9 +56,9 @@ class DiscordChatConfigTest : FreeSpec({
         }.join()
 
         PlainTextComponentSerializer.plainText().serialize(normal) shouldBe
-            "󰼑 | [VIP] PlayerOne » $text link"
+            "󰼑 [VIP] PlayerOne » $text link"
         PlainTextComponentSerializer.plainText().serialize(reply) shouldBe
-            "󰼑 | [VIP] PlayerOne ← $text link"
+            "󰼑 [VIP] PlayerOne ← $text link"
     }
 
     "rejects a format that can hide the message" {

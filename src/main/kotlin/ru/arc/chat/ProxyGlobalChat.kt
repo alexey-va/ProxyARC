@@ -433,8 +433,6 @@ class VelocityProxyGlobalChatDelivery(
                 Component.empty()
                     .append(Component.text("\uE514").color(WHITE))
                     .append(Component.space())
-                    .append(Component.text("|").color(DARK_GRAY))
-                    .append(Component.space())
                     .append(sender)
                     .append(Component.space())
                     .append(body.color(MESSAGE_BEIGE))
@@ -498,7 +496,6 @@ class VelocityProxyGlobalChatDelivery(
 
     private companion object {
         val WHITE: TextColor = TextColor.color(0xFFFFFF)
-        val DARK_GRAY: TextColor = TextColor.color(0x555555)
         val MESSAGE_BEIGE: TextColor = TextColor.color(0xE8D7B7)
         const val DEFAULT_EXTERNAL_PATTERN = "**%player_name%** » %message%"
         val log = LoggerFactory.getLogger(VelocityProxyGlobalChatDelivery::class.java)

@@ -8,6 +8,8 @@ import java.net.URI
 import java.nio.file.Path
 import java.util.Locale
 
+private const val DEFAULT_MINECRAFT_CHAT_FORMAT = "<white></white>󰼑 <gray>%sender% <dark_gray>» <white>%message%"
+
 data class TelegramDestination(
     val chatId: String,
     val threadId: Int? = null,
@@ -51,7 +53,7 @@ open class TelegramConfig(
         get() = config.bool("channels.information.mirror-general", true)
 
     open val chatFormat: String
-        get() = config.string("chat-format", "<white></white>󰼑 <dark_gray>| <gray>%sender% <dark_gray>» <white>%message%")
+        get() = config.string("chat-format", DEFAULT_MINECRAFT_CHAT_FORMAT)
 
     open val discordFormat: String
         get() = config.string("discord-format", "**%sender%** » %message%")
@@ -223,7 +225,7 @@ class TestTelegramConfig(
     override val informationDestination: TelegramDestination? = null,
     override val informationUrl: String? = null,
     override val mirrorGeneralToInformation: Boolean = true,
-    override val chatFormat: String = "<white></white>󰼑 <dark_gray>| <gray>%sender% <dark_gray>» <white>%message%",
+    override val chatFormat: String = DEFAULT_MINECRAFT_CHAT_FORMAT,
     override val discordFormat: String = "**%sender%** » %message%",
     override val identityEnabled: Boolean = false,
     override val identityPrivateChatOnly: Boolean = true,
