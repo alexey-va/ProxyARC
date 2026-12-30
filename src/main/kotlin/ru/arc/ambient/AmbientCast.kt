@@ -2,22 +2,35 @@ package ru.arc.ambient
 
 import com.velocitypowered.api.util.GameProfile
 import net.kyori.adventure.text.Component
-import net.kyori.adventure.text.format.NamedTextColor.GRAY
+import net.kyori.adventure.text.format.NamedTextColor.WHITE
 import net.kyori.adventure.text.format.TextColor
+import ru.arc.chat.ExternalChatRenderer
 import ru.arc.config.Config
 import java.util.UUID
 import kotlin.random.Random
 
 /** The profile is display-only, with an ID outside the offline-player namespace. */
-internal class AmbientBot(val name: String, val rank: String, val lines: List<String>) {
+internal class AmbientBot(val name: String, rank: String, val lines: List<String>) {
     val id: UUID = UUID.nameUUIDFromBytes("ProxyARC:ambient:${name.lowercase()}".toByteArray())
     val profile = GameProfile(id, name, emptyList())
-    private val nickname = Component.text(name, TextColor.color(0x72B8E6))
-    val tabName: Component = Component.text("$rank ", TextColor.color(0xE6C687)).append(nickname)
+    // Older catalogs use the former ArcRanks title for artisan.
+    val rank = if (rank == "Ремесленник") "Мастер" else rank
+    val tabName: Component = Component.text("${this.rank} ", TextColor.color(0xE6C687))
+        .append(Component.text(name, TextColor.color(0x72B8E6)))
+    private val badge = Component.text(rankGlyphs[this.rank] ?: this.rank, WHITE)
 
-    fun message(line: String): Component = Component.empty().append(nickname.hoverEvent(tabName))
-        .append(Component.text(" › ", GRAY))
-        .append(Component.text(line, TextColor.color(0xCFE7FF)))
+    fun message(line: String): Component = chat.renderGlobal(name, badge, line)
+
+    private companion object {
+        val chat = ExternalChatRenderer()
+
+        // ArcRanks lang/ru.yml titles and ItemsAdder arc/configs/rank_prefixes.yml.
+        val rankGlyphs = mapOf(
+            "Поселенец" to "\uE5A1", "Крестьянин" to "\uE5A2", "Горожанин" to "\uE5A3",
+            "Мастер" to "\uE5A4", "Рыцарь" to "\uE5A5", "Барон" to "\uE5A6",
+            "Граф" to "\uE5A7", "Князь" to "\uE5A8", "Цезарь" to "\uE5A9",
+        )
+    }
 }
 
 internal data class AmbientLine(val speaker: AmbientBot, val text: String)

@@ -2,6 +2,7 @@ package ru.arc.chat
 
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.TextReplacementConfig
+import net.kyori.adventure.text.format.NamedTextColor
 import net.kyori.adventure.text.format.TextColor
 import net.kyori.adventure.util.HSVLike
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer
@@ -11,6 +12,9 @@ import ru.arc.config.EmptyConfig
 import ru.arc.config.ProxyConfigs
 import ru.arc.util.TextUtils
 import ru.arc.velocity.Velocity
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
@@ -53,16 +57,26 @@ class ExternalChatRenderer(
         val style = ChatStyle.from(configProvider())
         val metadata = lookupMeta(playerId)
         return metadata.thenApply { meta ->
-            val sender = senderComponent(meta.prefix, playerName, style.nameColor)
-            val bodyColor =
-                messageColor(
-                    base = style.messageColor,
-                    playerName = playerName,
-                    enabled = style.variationEnabled,
-                    amplitudeDegrees = style.hueAmplitudeDegrees,
-                )
-            formatter(sender, message.color(bodyColor))
+            val prefix = if (meta.prefix.isBlank()) Component.empty() else colorPrivateUseGlyphs(parseAffix(meta.prefix))
+            formatter(senderComponent(prefix, playerName, style.nameColor), message.color(style.colorFor(playerName)))
         }
+    }
+
+    /** A display-only speaker uses the cross-server CMI prefix without a linked account or /msg action. */
+    internal fun renderGlobal(
+        name: String,
+        badge: Component,
+        text: String,
+        sentAt: LocalTime = LocalTime.now(CHAT_ZONE),
+    ): Component {
+        val style = ChatStyle.from(configProvider())
+        val time = Component.text("Отправленное время: ", NamedTextColor.YELLOW)
+            .append(Component.text(sentAt.format(CHAT_TIME), NamedTextColor.GOLD))
+        return globalChatLine(
+            senderComponent(badge, name, style.nameColor),
+            Component.text(text, style.colorFor(name)),
+            time,
+        )
     }
 
     private fun lookupMeta(playerId: UUID?): CompletableFuture<ExternalChatMeta> {
@@ -88,14 +102,11 @@ class ExternalChatRenderer(
     }
 
     private fun senderComponent(
-        prefixText: String,
+        prefix: Component,
         playerName: String,
         nameColor: TextColor,
     ): Component {
         val name = Component.text(playerName).color(nameColor)
-        if (prefixText.isBlank()) return name
-
-        val prefix = colorPrivateUseGlyphs(parseAffix(prefixText))
         val visiblePrefix = TextUtils.plain(prefix)
         if (visiblePrefix.isBlank()) return name
 
@@ -124,15 +135,17 @@ class ExternalChatRenderer(
 
     private data class ChatStyle(
         val nameColor: TextColor,
-        val messageColor: TextColor,
+        val baseColor: TextColor,
         val variationEnabled: Boolean,
         val hueAmplitudeDegrees: Double,
     ) {
+        fun colorFor(name: String): TextColor = messageColor(baseColor, name, variationEnabled, hueAmplitudeDegrees)
+
         companion object {
             fun from(config: Config): ChatStyle =
                 ChatStyle(
                     nameColor = color(config.string("name-color", DEFAULT_NAME_COLOR_HEX), DEFAULT_NAME_COLOR),
-                    messageColor = color(config.string("message-color", DEFAULT_MESSAGE_COLOR_HEX), DEFAULT_MESSAGE_COLOR),
+                    baseColor = color(config.string("message-color", DEFAULT_MESSAGE_COLOR_HEX), DEFAULT_MESSAGE_COLOR),
                     variationEnabled = config.bool("message-color-variation.enabled", true),
                     hueAmplitudeDegrees =
                         config
@@ -150,6 +163,8 @@ class ExternalChatRenderer(
     }
 
     private companion object {
+        val CHAT_ZONE: ZoneId = ZoneId.of("Europe/Moscow")
+        val CHAT_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT)
         const val META_TIMEOUT_SECONDS = 3L
         const val DEFAULT_HUE_AMPLITUDE_DEGREES = 30.0
         const val MAX_HUE_AMPLITUDE_DEGREES = 30.0
@@ -199,4 +214,13 @@ class ExternalChatRenderer(
         const val UNSIGNED_INT_MASK = 0xFFFF_FFFFL
         const val UNSIGNED_INT_MAX = 4_294_967_295.0
     }
+}
+
+internal fun globalChatLine(sender: Component, body: Component, hover: Component? = null): Component {
+    val prefix = Component.empty()
+        .append(Component.text("\uE514", NamedTextColor.WHITE))
+        .append(Component.space())
+        .append(sender)
+        .hoverEvent(hover)
+    return Component.empty().append(prefix).append(Component.space()).append(body)
 }

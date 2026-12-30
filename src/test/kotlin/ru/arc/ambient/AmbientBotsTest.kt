@@ -69,7 +69,7 @@ class AmbientBotsTest : FreeSpec({
             a.messages.size shouldBe 0
             f.advance(60)
             a.messages.size shouldBe 1
-            a.messages.single().startsWith("TestKedr › ") shouldBe true
+            a.messages.single().startsWith("\uE514 \uE5A2 TestKedr ") shouldBe true
             b.messages shouldBe a.messages
             other.messages.size shouldBe 0
             f.online.size shouldBe 3
@@ -91,7 +91,7 @@ class AmbientBotsTest : FreeSpec({
             val crowded = f.join("spawn")
             repeat(79) { crowded.addReal("real$it") }
             f.advance(61)
-            viewer.messages shouldBe listOf("TestKedr › начало")
+            viewer.messages shouldBe listOf("\uE514 \uE5A2 TestKedr начало")
             transfer.messages shouldBe viewer.messages
             f.bots.diagnostics() shouldContain "fullTabs=3 dialogues=1"
             val late = f.join("survival")
@@ -99,7 +99,9 @@ class AmbientBotsTest : FreeSpec({
             hidden.chatMode = PlayerSettings.ChatMode.SHOWN
             crowded.entries.clear()
             f.advance(45)
-            viewer.messages shouldBe listOf("TestKedr › начало", "TestOak › ответ", "TestKedr › конец")
+            viewer.messages shouldBe listOf(
+                "\uE514 \uE5A2 TestKedr начало", "\uE514 \uE5A5 TestOak ответ", "\uE514 \uE5A2 TestKedr конец",
+            )
             transfer.messages.size shouldBe 1
             listOf(hidden, crowded, late).forEach { it.messages.size shouldBe 0 }
         }
@@ -112,7 +114,11 @@ class AmbientBotsTest : FreeSpec({
             val first = f.join("spawn")
             val second = f.join("survival")
             f.advance(105)
-            first.messages shouldBe script.map { "${it.speaker.name} › ${it.text}" }
+            first.messages shouldBe listOf(
+                "\uE514 \uE5A2 TestKedr бля, начало",
+                "\uE514 \uE5A5 TestOak бля, ответ",
+                "\uE514 \uE5A2 TestKedr бля, конец",
+            )
             second.messages shouldBe first.messages
         }
     }
@@ -123,7 +129,7 @@ class AmbientBotsTest : FreeSpec({
             f.advance(62)
             f.bots.noteChat()
             f.advance(45)
-            viewer.messages shouldBe listOf("TestKedr › начало")
+            viewer.messages shouldBe listOf("\uE514 \uE5A2 TestKedr начало")
         }
     }
 

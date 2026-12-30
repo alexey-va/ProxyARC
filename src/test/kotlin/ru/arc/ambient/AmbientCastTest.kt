@@ -27,11 +27,23 @@ class AmbientCastTest : FreeSpec({
             for (bot in settings.characters) {
                 TextUtils.plain(bot.tabName) shouldBe "${bot.rank} ${bot.name}"
                 bot.profile.name shouldBe bot.name
-                val chat = bot.message("<red>привет")
-                TextUtils.plain(chat) shouldBe "${bot.name} › <red>привет"
-                chat.children().first().hoverEvent()?.value() shouldBe bot.tabName
+                val chat = TextUtils.plain(bot.message("<red>привет"))
+                chat.matches(Regex("\uE514 [\uE5A1-\uE5A9] ${bot.name} <red>привет")) shouldBe true
             }
         }
+    }
+
+    "match the ArcRanks titles and render custom labels literally" {
+        val titles = listOf("Поселенец", "Крестьянин", "Горожанин", "Мастер", "Рыцарь", "Барон", "Граф", "Князь", "Цезарь")
+        titles.forEachIndexed { index, rank ->
+            val bot = AmbientBot("Frost", rank, emptyList())
+            TextUtils.plain(bot.message("тпа")) shouldBe "\uE514 ${'\uE5A1' + index} Frost тпа"
+        }
+        val artisan = AmbientBot("Frost", "Ремесленник", emptyList())
+        TextUtils.plain(artisan.tabName) shouldBe "Мастер Frost"
+        TextUtils.plain(artisan.message("тпа")) shouldBe "\uE514 \uE5A4 Frost тпа"
+        val custom = AmbientBot("Frost", "<gold>ранг", emptyList())
+        TextUtils.plain(custom.message("а | б")) shouldBe "\uE514 <gold>ранг Frost а | б"
     }
 
     "reject collisions, out of range settings and empty or multiline speech before starting" {

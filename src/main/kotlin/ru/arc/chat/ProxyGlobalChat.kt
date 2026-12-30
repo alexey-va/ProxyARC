@@ -430,12 +430,7 @@ class VelocityProxyGlobalChatDelivery(
     override fun send(content: String): CompletableFuture<ProxyGlobalChatDeliveryResult> {
         val minecraft =
             renderer.render(null, ProxyGlobalChatService.CODEX_AUTHOR, Component.text(content)) { sender, body ->
-                Component.empty()
-                    .append(Component.text("\uE514").color(WHITE))
-                    .append(Component.space())
-                    .append(sender)
-                    .append(Component.space())
-                    .append(body.color(MESSAGE_BEIGE))
+                globalChatLine(sender, body.color(MESSAGE_BEIGE))
             }.thenApply { rendered ->
                 minecraftSink(rendered)?.let { recipients ->
                     ProxyGlobalChatSinkReceipt("accepted", recipients = recipients)
@@ -495,7 +490,6 @@ class VelocityProxyGlobalChatDelivery(
             .replace("%message%", content)
 
     private companion object {
-        val WHITE: TextColor = TextColor.color(0xFFFFFF)
         val MESSAGE_BEIGE: TextColor = TextColor.color(0xE8D7B7)
         const val DEFAULT_EXTERNAL_PATTERN = "**%player_name%** » %message%"
         val log = LoggerFactory.getLogger(VelocityProxyGlobalChatDelivery::class.java)

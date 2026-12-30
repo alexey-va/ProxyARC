@@ -11,6 +11,7 @@ import net.kyori.adventure.text.format.Style
 import net.kyori.adventure.text.format.TextDecoration
 import ru.arc.config.EmptyConfig
 import ru.arc.util.TextUtils
+import java.time.LocalTime
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 
@@ -46,6 +47,20 @@ class ExternalChatRendererTest : FreeSpec({
         runs.single { it.first == "hello" }.second.color()?.asHexString() shouldBe "#cfe1ff"
         runs.single { it.first == "link" }.second.color() shouldBe NamedTextColor.AQUA
         runs.single { it.first == "link" }.second.clickEvent() shouldBe ClickEvent.openUrl(url)
+    }
+
+    "the cross-server global prefix has the player palette and time but no private-message target" {
+        val renderer = renderer { error("Display ranks must not query LuckPerms") }
+        val badge = Component.text("\uE5A1", NamedTextColor.WHITE)
+        val chat = renderer.renderGlobal("GrocerMC", badge, "<red>тпа", LocalTime.of(9, 5, 7))
+        TextUtils.plain(chat) shouldBe "\uE514 \uE5A1 GrocerMC <red>тпа"
+        val parts = runs(chat).filterNot { it.first.isBlank() }
+        parts.map { it.second.color()?.asHexString() } shouldBe listOf("#ffffff", "#ffffff", "#72b8e6", "#cfe1ff")
+        parts.all { it.second.clickEvent() == null } shouldBe true
+        val time = Component.text("Отправленное время: ", NamedTextColor.YELLOW)
+            .append(Component.text("09:05:07", NamedTextColor.GOLD))
+        parts.take(3).forEach { it.second.hoverEvent()?.value() shouldBe time }
+        parts.last().second.hoverEvent() shouldBe null
     }
 
     "failed and synchronously unavailable metadata still deliver the message" {

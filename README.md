@@ -59,8 +59,12 @@ a single line. Set `dialogue-percent` to 0 for singles only.
 
 Player chat, a missing speaker, an empty audience or a delayed timer can
 interrupt an exchange. Viewers who missed a line or switched servers will
-not receive the rest. No chat is replayed. Tab shows `Ранг Ник` and chat shows
-`Ник › реплика` with the rank on hover. The contents are plain text.
+not receive the rest. No chat is replayed. Tab shows `Ранг Ник`. In-game global
+chat uses the channel icon, ArcRanks badge, nickname and literal message
+separated by single spaces. The prefix shows Moscow time on hover, with
+no private-message action. Nickname and message colors follow
+`modules/chat-style.yml`. The former artisan title Ремесленник maps to
+Мастер. Unknown rank titles remain plain text.
 
 The public Minecraft server list includes the active names in the sample
 and count. Disable MiniMOTD's extra player count on this proxy. TAB exposes
