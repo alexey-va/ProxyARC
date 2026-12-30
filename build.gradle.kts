@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "ru.arc"
-version = "1.0.55"
+version = "1.0.56"
 description = "ProxyARC Velocity plugin"
 
 val arcCoreVersion = "2.7.101"

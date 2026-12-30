@@ -122,6 +122,8 @@ internal class AmbientCast(private val settings: AmbientSettings, private val ra
     private val active = mutableListOf<AmbientBot>()
     val visible: List<AmbientBot> get() = active
     private var nextRotation = 0L
+    private var lastChange: AmbientBot? = null
+    private val stayUntil = mutableMapOf<AmbientBot, Long>()
     private var nextChat: Long? = null
     private var lastSpeaker: AmbientBot? = null
     private val remaining = mutableMapOf<AmbientBot, ArrayDeque<String>>()
@@ -133,6 +135,8 @@ internal class AmbientCast(private val settings: AmbientSettings, private val ra
 
     fun idle() {
         active.clear()
+        stayUntil.clear()
+        lastChange = null
         nextChat = null
         reply = null
     }
@@ -140,6 +144,32 @@ internal class AmbientCast(private val settings: AmbientSettings, private val ra
     // Sample the duration in seconds so joins and messages don't align to whole minutes.
     private fun delaySeconds(minutes: IntRange): Long =
         random.nextLong(minutes.first * 60L, minutes.last * 60L + 1)
+
+    // Avoid undoing the last arrival or departure when another choice exists.
+    private fun List<AmbientBot>.pickChange(): AmbientBot? =
+        if (size > 1) filterNot { it === lastChange }.random(random) else firstOrNull()
+
+    private fun rotate(now: Long, available: List<AmbientBot>) {
+        val leaving = active.filter { now >= (stayUntil[it] ?: Long.MIN_VALUE) }.pickChange()
+        val arrival = available.pickChange()
+        val canJoin = arrival != null && active.size < settings.visible.last
+        when {
+            leaving != null && active.size > settings.visible.first && (!canJoin || random.nextBoolean()) -> {
+                active.remove(leaving)
+                lastChange = leaving
+            }
+            canJoin -> {
+                active.add(arrival)
+                lastChange = arrival
+            }
+            // Only a fixed-size roster can require a simultaneous swap.
+            leaving != null && arrival != null -> {
+                active.remove(leaving)
+                active.add(arrival)
+                lastChange = leaving
+            }
+        }
+    }
 
     fun advance(now: Long, occupied: Set<String>, lastChat: Long? = null, hasAudience: Boolean = true): AmbientSpeech? {
         active.removeAll { it.name.lowercase() in occupied }
@@ -155,16 +185,7 @@ internal class AmbientCast(private val settings: AmbientSettings, private val ra
             } else if (active.size < settings.visible.first) {
                 active.addAll(available.shuffled(random).take(settings.visible.first - active.size))
             } else {
-                val canLeave = active.size > settings.visible.first
-                val canJoin = active.size < settings.visible.last && available.isNotEmpty()
-                when {
-                    canLeave && (!canJoin || random.nextBoolean()) -> active.removeAt(0)
-                    canJoin -> active.add(available.random(random))
-                    available.isNotEmpty() -> {
-                        active.removeAt(0)
-                        active.add(available.random(random))
-                    }
-                }
+                rotate(now, available)
             }
             nextRotation = now + delaySeconds(settings.rotationMinutes)
         }
@@ -215,6 +236,10 @@ internal class AmbientCast(private val settings: AmbientSettings, private val ra
     private fun speak(speech: AmbientSpeech, now: Long): AmbientSpeech {
         lastSpeaker = speech.line.speaker
         spokenAt = now
+        // Keep the entire conversation in TAB for one full chat interval after the last line.
+        // A real name collision still removes the profile immediately in advance().
+        val until = now + settings.chatMinutes.last * 60L
+        for (line in speech.lines) stayUntil[line.speaker] = until
         reply = if (speech.index < speech.lines.lastIndex) {
             replyAt = now + 5L * random.nextInt(2, 5)
             AmbientSpeech(speech.lines, speech.index + 1, speech)

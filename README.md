@@ -44,9 +44,17 @@ The report uses existing local state and never sends test traffic.
 
 [modules/ambient-bots.yml](src/main/resources/modules/ambient-bots.yml) is
 **disabled by default**. When enabled on a proxy, it shows 2–4 fictional
-characters to viewers on Spawn and Survival. Set both `min-visible` and
-`max-visible` to 6 for six rotating characters. Every 6–13 minutes one
-character joins, leaves or swaps with another. Chat timing is shared by the
+characters to viewers on Spawn and Survival. With different `min-visible`
+and `max-visible` values a rotation adds or removes one character. Equal
+bounds allow a one-for-one swap when spare characters are available.
+The bundled `rotation-minutes` range is 6–13 minutes. The active server
+catalog can override the population, timing and dialogue settings.
+
+Departures are random. When possible, the next change avoids reversing the
+previous one. The participants in an exchange stay in Tab for the maximum
+configured chat interval after the last line. At capacity a rotation waits
+if all characters are still in that window. Real name collisions always
+take priority, including during a conversation. Chat timing is shared by the
 entire cast on each proxy. Any local player chat or recorded
 global chat in the preceding 90 seconds skips that turn.
 

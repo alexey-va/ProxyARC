@@ -76,6 +76,71 @@ class AmbientCastTest : FreeSpec({
         }
     }
 
+    "variable attendance changes one profile at a time without instantly reversing the previous change" {
+        withCatalog { config ->
+            config.setBoolean("enabled", true)
+            val settings = checkNotNull(AmbientSettings.read(config)).copy(visible = 3..9, rotationMinutes = 1..11)
+            val cast = AmbientCast(settings, Random(84))
+            val sizes = mutableSetOf<Int>()
+            val gaps = mutableSetOf<Long>()
+            val arrivals = mutableSetOf<AmbientBot>()
+            var before = emptyList<AmbientBot>()
+            var lastChange: AmbientBot? = null
+            var lastAt = 0L
+            var nonFifo = false
+            for (now in 0L..172800L step 5) {
+                cast.advance(now, emptySet(), hasAudience = false) shouldBe null
+                val current = cast.visible
+                if (before == current) continue
+                sizes += current.size
+                if (before.isNotEmpty()) {
+                    val joined = current - before.toSet()
+                    val left = before - current.toSet()
+                    val changed = (joined + left).single()
+                    changed shouldNotBe lastChange
+                    if (left.isNotEmpty() && changed !== before.first()) nonFifo = true
+                    arrivals.addAll(joined)
+                    gaps += now - lastAt
+                    lastChange = changed
+                }
+                lastAt = now
+                before = current.toList()
+            }
+            sizes shouldBe (3..9).toSet()
+            arrivals shouldBe settings.characters.toSet()
+            nonFifo shouldBe true
+            gaps.all { it in 60L..660L } shouldBe true
+            (gaps.min() < 120 && gaps.max() > 600) shouldBe true
+        }
+    }
+
+    "a rotation during a conversation keeps both speakers through the last reply and a full chat interval" {
+        val spare = AmbientBot("Extra", "Поселенец", listOf("тут", "ага"))
+        val pair = conversationSettings()
+        val settings = pair.copy(characters = pair.characters + spare, rotationMinutes = 2..2)
+        val cast = AmbientCast(settings, Random(8))
+        cast.advance(0, setOf("extra"))
+        val heard = (105L..150L step 5).mapNotNull { cast.advance(it, emptySet())?.line?.text }
+        heard shouldBe listOf("начало", "ответ", "конец")
+        cast.visible.toSet() shouldBe pair.characters.toSet()
+        cast.advance(160, emptySet(), hasAudience = false)
+        cast.advance(240, emptySet(), hasAudience = false)
+        (spare in cast.visible) shouldBe true
+    }
+
+    "recent speakers wait to leave but a real player can always take the name immediately" {
+        val bot = testCharacter()
+        val spare = AmbientBot("Spare", "Поселенец", listOf("один", "два"))
+        val settings = testSettings(bot).copy(characters = listOf(bot, spare))
+        val cast = AmbientCast(settings, Random(15))
+        cast.advance(0, setOf("spare"))
+        checkNotNull(cast.advance(100, emptySet())).line.speaker shouldBe bot
+        cast.advance(120, emptySet()) shouldBe null
+        cast.visible shouldBe listOf(bot)
+        cast.advance(125, setOf(bot.name.lowercase())) shouldBe null
+        cast.visible shouldBe listOf(spare)
+    }
+
     "an accelerated day stays within limits, rotates profiles and gives the microphone to visible bots only" {
         withCatalog { config ->
             config.setBoolean("enabled", true)
