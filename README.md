@@ -27,9 +27,9 @@ The production artifact is `ztarget/ProxyARC.jar`.
 
 ## Proxy administration
 
-`/proxyarc` and `/proxyarc admin` show the local player count, Redis connection,
-restart state and up to three relevant actions. These summaries accept the
-local Velocity console or an active player with `arc.admin`. Existing management
+`/proxyarc` and `/proxyarc admin` show the local player count, ambient bot status,
+Redis connection, restart state and up to three relevant actions. These summaries
+accept the local Velocity console or an active player with `arc.admin`. Existing management
 actions retain their previous permissions. The Discord [account commands](docs/discord-identity.md#administration-and-diagnostics)
 retain their confirmation and identity checks.
 
@@ -39,6 +39,36 @@ ignore counters, Redis and Discord health, Telegram readiness, portal requests
 in flight and telemetry backlog. Redis publication freshness covers 45 seconds
 and Discord REST freshness covers 90 seconds. A missing sample is stale.
 The report uses existing local state and never sends test traffic.
+
+## Ambient bots
+
+[modules/ambient-bots.yml](src/main/resources/modules/ambient-bots.yml) is
+**disabled by default**. When enabled on a proxy, it shows 2–4 fictional
+characters to viewers on Spawn and Survival. A character joins or leaves every
+6–13 minutes. The entire cast shares one 9–17 minute chat interval. Any local
+player chat or recorded global chat in the preceding 90 seconds skips that turn.
+No chat is replayed after idle time. These intervals are per proxy.
+
+Tab shows `[бот] Ранг Ник`. Chat shows `[бот] Ник › реплика` with the rank
+on nickname hover. Display names, rank titles and lines are plain text. The
+label is fixed. These entries never create accounts, grant permissions, occupy
+server slots or enter server-list counts, presence, player chat history,
+Discord or Telegram. The module leaves tab slots to real players first and
+suppresses names already in the local roster or the viewer's listed profiles.
+A secondary proxy cannot detect a name present only on the primary and absent
+from that viewer's list. Event isolation, ignore-all and the client's chat
+visibility are respected.
+
+The plugin copies the bundled catalog to `plugins/proxyarc/modules/ambient-bots.yml`
+on first start. Apply changes with `/proxyarc reload`. Disabling the feature
+stops its timer and removes its own rows. If TAB cleanup still fails after one
+retry, debug reports `ambientBots=cleanup`. Run `/proxyarc reload` again after
+TAB recovers. No messages are sent while cleanup is pending.
+
+Invalid timing or character data in an enabled catalog stops the feature
+until corrected and reloaded. Use
+`/proxyarc admin` for the switch state and the local console's `/proxyarc debug`
+for cast size, viewer count, deliveries and errors.
 
 ## Vote callback ingress
 

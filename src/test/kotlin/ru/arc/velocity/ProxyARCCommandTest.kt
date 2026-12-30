@@ -103,6 +103,7 @@ class ProxyARCCommandTest : FreeSpec({
             command.hasPermission(invocation) shouldBe true
             command.execute(invocation)
             messages.last() shouldContain "Игроков на прокси 17"
+            messages.last() shouldContain "Боты выключены"
             messages.last() shouldContain "/proxyarc discord status"
             messages.last() shouldNotContain "/proxyarc restart"
             messages.last().lines().size shouldBe 4
@@ -163,6 +164,7 @@ class ProxyARCCommandTest : FreeSpec({
             report shouldContain "restart=pending scheduledDelaySeconds=10"
             report shouldContain "rosterLocal=1"
             report shouldContain "ignore active="
+            report shouldContain "ambientBots=off invalidConfig=false"
             report shouldContain "operationsOk=false publishFresh=false failedOperation=publish"
             report shouldContain "telemetry=not_loaded"
             report shouldNotContain playerId.toString()

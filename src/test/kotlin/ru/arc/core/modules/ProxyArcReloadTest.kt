@@ -19,6 +19,7 @@ class ProxyArcReloadTest : FreeSpec({
                 "ProxyVotes",
                 "ProxyOpsHttp",
                 "PortalBridge",
+                "AmbientBots",
             )
     }
 })

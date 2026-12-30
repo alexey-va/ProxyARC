@@ -1,0 +1,281 @@
+package ru.arc.ambient
+
+import com.velocitypowered.api.proxy.Player
+import com.velocitypowered.api.proxy.ProxyServer
+import com.velocitypowered.api.proxy.ServerConnection
+import com.velocitypowered.api.proxy.player.PlayerSettings
+import com.velocitypowered.api.proxy.player.TabList
+import com.velocitypowered.api.proxy.player.TabListEntry
+import com.velocitypowered.api.proxy.server.ServerInfo
+import com.velocitypowered.api.util.GameProfile
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.core.spec.style.FreeSpec
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import net.kyori.adventure.text.Component
+import ru.arc.config.ProxyConfigs
+import ru.arc.core.Tasks
+import ru.arc.core.TestTaskScheduler
+import ru.arc.events.ArcEventsChatIsolation
+import ru.arc.util.TextUtils
+import ru.arc.velocity.Velocity
+import java.net.InetSocketAddress
+import java.nio.file.Files
+import java.util.Optional
+import java.util.UUID
+
+class AmbientBotsTest : FreeSpec({
+    "only eligible viewers see rows, messages go directly to chat, and real activity skips an entire turn" {
+        Fixture().use { f ->
+            val a = f.join("spawn")
+            val b = f.join("survival")
+            val other = f.join("parkour")
+            f.advance(1)
+            a.entries.keys shouldBe setOf(f.bot.id)
+            b.entries.keys shouldBe setOf(f.bot.id)
+            other.entries.isEmpty() shouldBe true
+            f.advance(55)
+            f.bots.noteChat()
+            f.advance(5)
+            a.messages.size shouldBe 0
+            f.advance(60)
+            a.messages.size shouldBe 1
+            a.messages.single().startsWith("[бот] TestKedr › ") shouldBe true
+            b.messages shouldBe a.messages
+            other.messages.size shouldBe 0
+            f.online.size shouldBe 3
+            verify(exactly = 1) { a.tab.addEntry(any()) }
+            b.chatMode = PlayerSettings.ChatMode.COMMANDS_ONLY
+            f.advance(60)
+            a.messages.size shouldBe 2
+            b.messages.size shouldBe 1
+            b.entries.size shouldBe 1
+        }
+    }
+
+    "transfers, TAB refresh and closing remove only owned rows, never replacements" {
+        Fixture().use { f ->
+            val viewer = f.join("spawn")
+            val real = viewer.addReal("Alice")
+            f.advance(1)
+            viewer.entries.size shouldBe 2
+            viewer.entries.remove(f.bot.id)
+            f.advance(5)
+            viewer.entries.size shouldBe 2
+            viewer.connect("parkour")
+            f.advance(5)
+            viewer.entries.keys shouldBe setOf(real)
+            viewer.connect("survival")
+            f.advance(5)
+            viewer.entries.size shouldBe 2
+            viewer.addReal("Replacement", f.bot.id)
+            f.bots.close()
+            viewer.entries.keys shouldBe setOf(real, f.bot.id)
+            f.clock.timerCount() shouldBe 0
+            f.advance(120)
+            viewer.messages.size shouldBe 0
+        }
+    }
+
+    "closing checks ownership again after a transient removal failure and keeps other viewers clean" {
+        Fixture().use { f ->
+            val viewer = f.join("spawn")
+            val other = f.join("survival")
+            f.advance(1)
+            var attempts = 0
+            every { viewer.tab.removeEntry(f.bot.id) } answers {
+                if (++attempts == 1) throw IllegalStateException("TAB transition")
+                Optional.ofNullable(viewer.entries.remove(f.bot.id))
+            }
+            f.bots.close()
+            attempts shouldBe 2
+            other.entries.isEmpty() shouldBe true
+            viewer.entries.isEmpty() shouldBe true
+            f.clock.timerCount() shouldBe 0
+        }
+    }
+
+    "a persistent cleanup failure is reported, and a later close can finish without removing a replacement" {
+        Fixture().use { f ->
+            val viewer = f.join("spawn")
+            val other = f.join("spawn")
+            f.advance(1)
+            every { viewer.tab.removeEntry(f.bot.id) } throws IllegalStateException("TAB down")
+            shouldThrow<IllegalStateException> { f.bots.close() }
+            f.bots.diagnostics() shouldContain "ambientBots=cleanup"
+            f.clock.timerCount() shouldBe 0
+            other.entries.isEmpty() shouldBe true
+            viewer.addReal("NewOwner", f.bot.id)
+            f.bots.close()
+            viewer.entries.keys shouldBe setOf(f.bot.id)
+            verify(exactly = 2) { viewer.tab.removeEntry(f.bot.id) }
+        }
+    }
+
+    "a matching real nickname, a full tab or an isolated event preempts both speech and rows" {
+        Fixture().use { f ->
+            val viewer = f.join("spawn")
+            f.advance(1)
+            val player = f.join("parkour", "testKEDR")
+            f.advance(60)
+            viewer.entries.isEmpty() shouldBe true
+            viewer.messages.size shouldBe 0
+            f.online.remove(player.player.uniqueId)
+            val remote = viewer.addReal("TestKedr")
+            f.advance(5)
+            viewer.entries.keys shouldBe setOf(remote)
+            viewer.entries.clear()
+            repeat(80) { viewer.addReal("real$it") }
+            f.advance(60)
+            viewer.entries.size shouldBe 80
+            viewer.messages.size shouldBe 0
+            viewer.entries.clear()
+            f.advance(5)
+            viewer.entries.size shouldBe 1
+            val isolation = mockk<ArcEventsChatIsolation>()
+            every { isolation.isIsolated(viewer.player) } returns true
+            Velocity.eventsChatIsolation = isolation
+            f.advance(60)
+            viewer.entries.isEmpty() shouldBe true
+            viewer.messages.size shouldBe 0
+        }
+    }
+
+    "a broken tab cannot take down other viewers and recovers on the next refresh" {
+        Fixture().use { f ->
+            val broken = f.join("spawn")
+            val good = f.join("spawn")
+            every { broken.tab.entries } throws IllegalStateException("tab unavailable")
+            f.advance(1)
+            f.advance(60)
+            good.messages.size shouldBe 1
+            broken.messages.isEmpty() shouldBe true
+            f.bots.diagnostics() shouldContain "errors=13"
+            every { broken.tab.entries } answers { broken.entries.values }
+            f.advance(60)
+            broken.messages.size shouldBe 1
+            good.messages.size shouldBe 2
+        }
+    }
+
+    "runtime reload starts from off, replaces a single timer, and fails closed on a malformed interval" {
+        val root = Files.createTempDirectory("ambient-reload")
+        val previousRoot = Velocity.dataFolder
+        val previousProxy = Velocity.proxyServer
+        val server = mockk<ProxyServer>()
+        val clock = TestTaskScheduler()
+        val viewer = Viewer("Guest", "spawn")
+        every { server.allPlayers } returns listOf(viewer.player)
+        every { server.getPlayer(viewer.player.uniqueId) } returns Optional.of(viewer.player)
+        Tasks.withScheduler(clock) {
+            try {
+                Velocity.dataFolder = root
+                Velocity.proxyServer = server
+                AmbientBotsModule.init()
+                clock.timerCount() shouldBe 0
+                val config = ProxyConfigs.module(root, "ambient-bots.yml")
+                config.setBoolean("enabled", true)
+                AmbientBotsModule.reload()
+                clock.advanceMs(1000)
+                (viewer.entries.size in 2..4) shouldBe true
+                AmbientBotsModule.reload()
+                clock.timerCount() shouldBe 1
+                clock.advanceMs(1000)
+                (viewer.entries.size in 2..4) shouldBe true
+                config.setStructured("chat-minutes", listOf(0, 0))
+                shouldThrow<IllegalArgumentException> { AmbientBotsModule.reload() }
+                AmbientBotsModule.diagnostics() shouldContain "off invalidConfig=true"
+                viewer.entries.size shouldBe 0
+                clock.timerCount() shouldBe 0
+                config.setBoolean("enabled", false)
+                AmbientBotsModule.reload()
+                AmbientBotsModule.diagnostics() shouldContain "off invalidConfig=false"
+            } finally {
+                AmbientBotsModule.shutdown()
+                Velocity.proxyServer = previousProxy
+                Velocity.dataFolder = previousRoot
+                root.toFile().deleteRecursively()
+            }
+        }
+    }
+})
+
+private class Fixture : AutoCloseable {
+    private val proxy = mockk<ProxyServer>()
+    val clock = TestTaskScheduler()
+    val bot = testCharacter()
+    val online = mutableMapOf<UUID, Player>()
+    private var now = 0L
+    private val oldIsolation = Velocity.eventsChatIsolation
+    val bots = AmbientBots(proxy, testSettings(bot)) { now }
+
+    init {
+        every { proxy.getPlayer(any<UUID>()) } answers { Optional.ofNullable(online[firstArg<UUID>()]) }
+        every { proxy.allPlayers } answers { online.values }
+        bots.start(clock)
+    }
+
+    fun join(server: String, name: String = "Guest${online.size}") = Viewer(name, server).also {
+        online[it.player.uniqueId] = it.player
+    }
+
+    fun advance(seconds: Int) {
+        repeat(seconds) {
+            now++
+            clock.advanceMs(1000)
+        }
+    }
+
+    override fun close() {
+        bots.close()
+        Velocity.eventsChatIsolation = oldIsolation
+    }
+}
+
+private class Viewer(name: String, backend: String) {
+    val player = mockk<Player>()
+    val tab = mockk<TabList>()
+    val entries = mutableMapOf<UUID, TabListEntry>()
+    val messages = mutableListOf<String>()
+    var chatMode = PlayerSettings.ChatMode.SHOWN
+
+    init {
+        every { player.isActive } returns true
+        every { player.username } returns name
+        every { player.uniqueId } returns UUID.randomUUID()
+        every { player.playerSettings.chatMode } answers { chatMode }
+        every { player.tabList } returns tab
+        every { player.sendMessage(any<Component>()) } answers { messages.add(TextUtils.plain(firstArg<Component>())) }
+        every { tab.entries } answers { entries.values }
+        every { tab.getEntry(any()) } answers { Optional.ofNullable(entries[firstArg<UUID>()]) }
+        every { tab.containsEntry(any()) } answers { firstArg<UUID>() in entries }
+        every { tab.removeEntry(any()) } answers { Optional.ofNullable(entries.remove(firstArg<UUID>())) }
+        every { tab.buildEntry(any(), any(), any(), any(), null, true) } answers { entry(firstArg()) }
+        every { tab.addEntry(any()) } answers {
+            val row = firstArg<TabListEntry>()
+            check(entries.putIfAbsent(row.profile.id, row) == null)
+        }
+        connect(backend)
+    }
+
+    fun connect(server: String) {
+        val connection = mockk<ServerConnection>()
+        every { connection.serverInfo } returns ServerInfo(server, InetSocketAddress("127.0.0.1", 25565))
+        every { player.currentServer } returns Optional.of(connection)
+    }
+
+    private fun entry(profile: GameProfile): TabListEntry {
+        val row = mockk<TabListEntry>()
+        every { row.profile } returns profile
+        every { row.isListed } returns true
+        return row
+    }
+
+    fun addReal(name: String, id: UUID = UUID.randomUUID()): UUID {
+        entries[id] = entry(GameProfile(id, name, emptyList()))
+        return id
+    }
+}

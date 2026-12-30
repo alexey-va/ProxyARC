@@ -54,6 +54,9 @@ internal object ProxyIgnores : AutoCloseable {
         rejected = 0
     }
 
+    // The wildcard is accepted only as a combined chat and TAB mask.
+    fun ignoresEveryone(viewer: Player): Boolean = ignores(viewer, all)
+
     fun ignores(viewer: Player, senderId: UUID): Boolean {
         val session = sessions[viewer.uniqueId] ?: return false
         if (session.player !== viewer || viewer.uniqueId == senderId) return false

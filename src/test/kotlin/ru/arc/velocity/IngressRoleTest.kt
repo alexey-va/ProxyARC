@@ -25,7 +25,7 @@ class IngressRoleTest : FreeSpec({
             IngressRole.includes(it, secondary = true) shouldBe true
         }
         ProxyArcReload.moduleNames(secondary = true) shouldContainExactly
-            listOf("Logging", "Network", "Metrics", "PlayerTelemetry", "JoinMessageCatalog", "ProxyOpsHttp")
+            listOf("Logging", "Network", "Metrics", "PlayerTelemetry", "JoinMessageCatalog", "ProxyOpsHttp", "AmbientBots")
     }
 
     "start reads the local role and rejects unrecognized roles" {

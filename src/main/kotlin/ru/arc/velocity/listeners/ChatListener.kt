@@ -5,6 +5,7 @@ import com.velocitypowered.api.event.Subscribe
 import com.velocitypowered.api.event.player.PlayerChatEvent
 import com.velocitypowered.api.event.player.ServerPreConnectEvent
 import com.velocitypowered.api.util.GameProfile
+import ru.arc.ambient.AmbientBotsModule
 import ru.arc.FirstJoinData
 import ru.arc.ai.routing.ingress.ChatIngress
 import ru.arc.chat.ChatModeService
@@ -61,6 +62,7 @@ class ChatListener(
             event.result.message.isPresent,
         )
         if (Velocity.eventsChatIsolation?.isIsolated(event.player) == true) return
+        if (event.result.isAllowed) AmbientBotsModule.noteChat()
         ChatIngress.onPlayerChat(event, outcome.effectiveMessage)
         chatProcess(event, outcome.globalBridgeMessage, firstJoinTime)
     }

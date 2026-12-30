@@ -18,6 +18,7 @@ import com.velocitypowered.api.proxy.ProxyServer
 import com.velocitypowered.api.proxy.Player
 import net.kyori.adventure.text.Component
 import org.slf4j.Logger
+import ru.arc.ambient.AmbientBotsModule
 import ru.arc.activity.PlayerActivityTracker
 import ru.arc.Arc
 import ru.arc.ai.Assistant
@@ -76,7 +77,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 @Plugin(
     id = "proxyarc",
     name = "ProxyARC",
-    version = "1.0.47",
+    version = "1.0.48",
     dependencies = [
         Dependency(id = "tab", optional = true),
         Dependency(id = "velocityresourcepacks", optional = true),
@@ -169,6 +170,7 @@ class Velocity @Inject constructor(
             PortalBridgeModule,
             // Runtime (90-99)
             ListenersModule,
+            AmbientBotsModule,
             ProxyTasksModule,
         )
         ModuleRegistry.registerAll(*modules.filter { IngressRole.includes(it) }.toTypedArray())

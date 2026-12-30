@@ -3,6 +3,7 @@ package ru.arc.chat
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.TextColor
 import org.slf4j.LoggerFactory
+import ru.arc.ambient.AmbientBotsModule
 import ru.arc.config.Config
 import ru.arc.config.ProxyConfigs
 import ru.arc.staff.StaffBridgeModule
@@ -505,6 +506,9 @@ class VelocityProxyGlobalChatDelivery(
 }
 
 object ProxyGlobalChat {
-    val service = ProxyGlobalChatService(onRecord = StaffBridgeModule::recordGlobalChat)
+    val service = ProxyGlobalChatService(onRecord = { record ->
+        AmbientBotsModule.noteChat()
+        StaffBridgeModule.recordGlobalChat(record)
+    })
     val delivery: ProxyGlobalChatDelivery = VelocityProxyGlobalChatDelivery()
 }

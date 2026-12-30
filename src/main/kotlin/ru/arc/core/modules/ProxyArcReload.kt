@@ -1,5 +1,6 @@
 package ru.arc.core.modules
 
+import ru.arc.ambient.AmbientBotsModule
 import ru.arc.config.ConfigManager
 import ru.arc.config.ProxyConfigs
 import ru.arc.ai.AssistantModule
@@ -33,6 +34,7 @@ object ProxyArcReload {
             ProxyVotesModule,
             ProxyOpsHttpModule,
             PortalBridgeModule,
+            AmbientBotsModule,
         )
 
     private fun activeModules(secondary: Boolean) = modules.filter { IngressRole.includes(it, secondary) }

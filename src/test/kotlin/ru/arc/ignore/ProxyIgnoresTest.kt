@@ -132,10 +132,12 @@ class ProxyIgnoresTest : StringSpec({
             val vanished = f.add(f.authorId, listed = false)
             val visible = f.add(f.player().uniqueId)
             f.send(ALL to 3)
+            ProxyIgnores.ignoresEveryone(f.viewer) shouldBe true
             visible.isListed shouldBe false
             ProxyIgnores.ignores(f.viewer, f.viewer.uniqueId) shouldBe false
             ProxyIgnores.ignores(f.viewer, UUID.randomUUID()) shouldBe true
             f.send()
+            ProxyIgnores.ignoresEveryone(f.viewer) shouldBe false
             visible.isListed shouldBe true
             verify(exactly = 0) { self.setListed(any()) }
             verify(exactly = 0) { synthetic.setListed(any()) }
