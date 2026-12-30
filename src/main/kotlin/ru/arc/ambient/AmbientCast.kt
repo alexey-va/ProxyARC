@@ -21,6 +21,17 @@ internal class AmbientBot(val name: String, val rank: String, val lines: List<St
         .append(Component.text(line, TextColor.color(0xCFE7FF)))
 }
 
+internal data class AmbientLine(val speaker: AmbientBot, val text: String)
+
+/** Every delivery gets a fresh identity, even when the script is repeated. */
+internal class AmbientSpeech(
+    val lines: List<AmbientLine>,
+    val index: Int = 0,
+    val previous: AmbientSpeech? = null,
+) {
+    val line = lines[index]
+}
+
 internal data class AmbientSettings(
     val servers: Set<String>,
     val visible: IntRange,
@@ -28,9 +39,15 @@ internal data class AmbientSettings(
     val chatMinutes: IntRange,
     val quietSeconds: Int,
     val characters: List<AmbientBot>,
+    val dialoguePercent: Int = 0,
+    val dialogues: List<List<AmbientLine>> = emptyList(),
+    val rarePrefixes: List<String> = emptyList(),
 ) {
     companion object {
         private val nickname = Regex("[A-Za-z0-9_]{3,16}")
+        private val dialogueId = Regex("[A-Za-z0-9_-]{1,48}")
+
+        private fun validText(text: String) = text.length in 1..100 && text.none(Char::isISOControl)
 
         fun read(config: Config): AmbientSettings? {
             if (config.booleanOrNull("enabled") != true) return null
@@ -46,9 +63,9 @@ internal data class AmbientSettings(
                 val rank = config.stringOrNull("$key.rank").orEmpty().trim()
                 val lines = config.stringList("$key.lines").map(String::trim).distinct()
                 require(rank.length in 1..24 && rank.none(Char::isISOControl)) { "Check $key.rank" }
-                require(lines.size in 2..128 && lines.all { line ->
-                    line.length in 1..100 && line.none(Char::isISOControl)
-                }) { "Check $key.lines (2–128 distinct single-line messages)" }
+                require(lines.size in 2..128 && lines.all(::validText)) {
+                    "Check $key.lines (2–128 distinct single-line messages)"
+                }
                 AmbientBot(name, rank, lines)
             }
             val min = config.intOrNull("min-visible") ?: 0
@@ -61,7 +78,31 @@ internal data class AmbientSettings(
             }
             val quiet = config.intOrNull("quiet-seconds") ?: 0
             require(quiet in 10..3600) { "Check quiet-seconds" }
-            return AmbientSettings(servers, min..max, minutes("rotation-minutes"), minutes("chat-minutes"), quiet, characters)
+            val percent = if (config.exists("dialogue-percent")) config.intOrNull("dialogue-percent") ?: -1 else 0
+            require(percent in 0..100) { "Check dialogue-percent" }
+            val ids = config.keys("dialogues")
+            require(ids.size <= 128 && (percent == 0 || ids.isNotEmpty())) { "Check dialogues" }
+            val byName = characters.associateBy { it.name }
+            val dialogues = ids.map { id ->
+                require(dialogueId.matches(id)) { "Invalid dialogue id" }
+                val key = "dialogues.$id"
+                val lines = config.stringList(key)
+                require(lines.size in 2..3) { "Expected 2–3 lines in $key" }
+                val script = lines.map { line ->
+                    val speaker = requireNotNull(byName[line.substringBefore(": ")]) { "Unknown speaker in $key" }
+                    val text = line.substringAfter(": ", "").trim()
+                    require(validText(text)) { "Check text in $key" }
+                    AmbientLine(speaker, text)
+                }
+                require(script.zipWithNext().all { (a, b) -> a.speaker !== b.speaker }) { "Alternate speakers in $key" }
+                script
+            }
+            val prefixes = config.stringListOrNull("rare-prefixes").orEmpty().map(String::trim).distinct()
+            require(prefixes.size <= 32 && prefixes.all(::validText)) { "Check rare-prefixes" }
+            return AmbientSettings(
+                servers, min..max, minutes("rotation-minutes"), minutes("chat-minutes"), quiet, characters,
+                percent, dialogues, prefixes,
+            )
         }
     }
 }
@@ -75,14 +116,21 @@ internal class AmbientCast(private val settings: AmbientSettings, private val ra
     private var lastSpeaker: AmbientBot? = null
     private val remaining = mutableMapOf<AmbientBot, ArrayDeque<String>>()
     private val lastLine = mutableMapOf<AmbientBot, String>()
+    private val lastPlayed = mutableMapOf<List<AmbientLine>, Long>()
+    private var reply: AmbientSpeech? = null
+    private var replyAt = 0L
+    private var spokenAt = 0L
 
-    fun idle() = active.clear()
+    fun idle() {
+        active.clear()
+        reply = null
+    }
 
     // Sample the duration in seconds so joins and messages don't align to whole minutes.
     private fun delaySeconds(minutes: IntRange): Long =
         random.nextLong(minutes.first * 60L, minutes.last * 60L + 1)
 
-    fun advance(now: Long, occupied: Set<String>, quiet: Boolean): Pair<AmbientBot, String>? {
+    fun advance(now: Long, occupied: Set<String>, lastChat: Long? = null): AmbientSpeech? {
         active.removeAll { it.name.lowercase() in occupied || it.profile.name.lowercase() in occupied }
         val starting = active.isEmpty()
         if (starting || active.size < settings.visible.first || now >= nextRotation) {
@@ -108,11 +156,29 @@ internal class AmbientCast(private val settings: AmbientSettings, private val ra
             }
             nextRotation = now + delaySeconds(settings.rotationMinutes)
         }
+        val pending = reply
+        if (pending != null) {
+            when {
+                lastChat != null && lastChat >= spokenAt -> reply = null
+                pending.lines.any { it.speaker !in active } || now > replyAt + 5 -> reply = null
+                now >= replyAt -> return speak(pending, now)
+                else -> return null
+            }
+        }
         if (active.isEmpty() || now < nextChat) return null
         nextChat = now + delaySeconds(settings.chatMinutes)
-        if (!quiet) return null
+        if (lastChat != null && now - lastChat < settings.quietSeconds) return null
+        if (settings.dialoguePercent > 0 && random.nextInt(100) < settings.dialoguePercent) {
+            val script = settings.dialogues
+                .filter { it.first().speaker !== lastSpeaker && it.all { line -> line.speaker in active } }
+                .shuffled(random)
+                .minByOrNull { lastPlayed[it] ?: Long.MIN_VALUE }
+            if (script != null) {
+                lastPlayed[script] = now
+                return speak(AmbientSpeech(script), now)
+            }
+        }
         val speaker = active.filterNot { it === lastSpeaker }.randomOrNull(random) ?: active.first()
-        lastSpeaker = speaker
         val deck = remaining.getOrPut(speaker) { ArrayDeque() }
         if (deck.isEmpty()) {
             deck.addAll(speaker.lines.shuffled(random))
@@ -120,6 +186,16 @@ internal class AmbientCast(private val settings: AmbientSettings, private val ra
         }
         val line = deck.removeFirst()
         lastLine[speaker] = line
-        return speaker to line
+        return speak(AmbientSpeech(listOf(AmbientLine(speaker, line))), now)
+    }
+
+    private fun speak(speech: AmbientSpeech, now: Long): AmbientSpeech {
+        lastSpeaker = speech.line.speaker
+        spokenAt = now
+        reply = if (speech.index < speech.lines.lastIndex) {
+            replyAt = now + 5L * random.nextInt(2, 5)
+            AmbientSpeech(speech.lines, speech.index + 1, speech)
+        } else null
+        return speech
     }
 }

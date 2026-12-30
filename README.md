@@ -44,10 +44,24 @@ The report uses existing local state and never sends test traffic.
 
 [modules/ambient-bots.yml](src/main/resources/modules/ambient-bots.yml) is
 **disabled by default**. When enabled on a proxy, it shows 2–4 fictional
-characters to viewers on Spawn and Survival. A character joins or leaves every
-6–13 minutes. The entire cast shares one 9–17 minute chat interval. Any local
-player chat or recorded global chat in the preceding 90 seconds skips that turn.
-No chat is replayed after idle time. These intervals are per proxy.
+characters to viewers on Spawn and Survival. Set both `min-visible` and
+`max-visible` to 6 for six rotating characters. Every 6–13 minutes one
+character joins, leaves or swaps with another. The entire cast shares one
+9–17 minute chat interval per proxy. Any local player chat or recorded
+global chat in the preceding 90 seconds skips that turn.
+
+Each turn has a 50% chance of starting a dialogue instead of a single line.
+Each script under `dialogues` contains two or three alternating lines in
+`'nickname: text'` format. Only currently visible characters can participate.
+The least recently used eligible script takes priority. If none fits, the cast
+uses a single line. Set `dialogue-percent` to 0 to disable dialogues. Catalogs
+without that key keep their original single-line behavior.
+
+Replies follow 10–20 seconds apart. Player chat, a missing speaker, an empty
+audience or a delayed timer can interrupt the exchange. A viewer who missed
+a line or switched servers will not receive the rest. No chat is replayed.
+Optional interjections listed in `rare-prefixes` share a one-hour cooldown
+per running proxy. During the cooldown the rest of the line still appears.
 
 Tab shows `[бот] Ранг Ник`. Chat shows `[бот] Ник › реплика` with the rank
 on nickname hover. Display names, rank titles and lines are plain text. The
@@ -68,7 +82,8 @@ TAB recovers. No messages are sent while cleanup is pending.
 Invalid timing or character data in an enabled catalog stops the feature
 until corrected and reloaded. Use
 `/proxyarc admin` for the switch state and the local console's `/proxyarc debug`
-for cast size, viewer count, deliveries and errors.
+for the active nicknames, viewer count, deliveries and errors. `fullTabs` counts
+viewers with the entire active cast listed in Velocity at the latest refresh.
 
 ## Vote callback ingress
 

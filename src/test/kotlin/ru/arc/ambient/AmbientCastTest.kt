@@ -19,6 +19,12 @@ class AmbientCastTest : FreeSpec({
             settings.visible shouldBe (2..4)
             settings.characters.map { it.id }.distinct().size shouldBe 10
             settings.characters.flatMap { it.lines }.distinct().size shouldBe 60
+            settings.dialoguePercent shouldBe 50
+            settings.dialogues.size shouldBe 18
+            settings.dialogues.flatten().size shouldBe 45
+            val texts = settings.characters.flatMap { it.lines } + settings.dialogues.flatten().map { it.text }
+            settings.rarePrefixes.size shouldBe 4
+            for (prefix in settings.rarePrefixes) texts.count { it.startsWith("$prefix ") } shouldBe 1
             for (bot in settings.characters) {
                 TextUtils.plain(bot.tabName) shouldBe "[бот] ${bot.rank} ${bot.name}"
                 bot.profile.name.startsWith("Bot_") shouldBe true
@@ -37,6 +43,12 @@ class AmbientCastTest : FreeSpec({
             "quiet-seconds" to -1, "servers" to emptyList<String>(),
             "characters.rikkoV.lines" to listOf("один", "два\nтри"),
             "characters.rikkoV.lines" to listOf("ага", "ага"),
+            "dialogue-percent" to 101, "dialogue-percent" to "none",
+            "dialogues.bad" to listOf("rikkoV: ага"),
+            "dialogues.bad" to listOf("rikkoV: ага", "unknown: ладно"),
+            "dialogues.bad" to listOf("rikkoV: ага", "rikkoV: ладно"),
+            "dialogues.bad" to listOf("rikkoV: ага", "qNorth7: два\nтри"),
+            "dialogues.bad" to listOf("rikkoV: ага", "qNorth7: "),
         )) {
             withCatalog { config ->
                 config.setBoolean("enabled", true)
@@ -49,6 +61,7 @@ class AmbientCastTest : FreeSpec({
     "an accelerated day stays within limits, rotates profiles and gives the microphone to visible bots only" {
         withCatalog { config ->
             config.setBoolean("enabled", true)
+            config.setInt("dialogue-percent", 0)
             val cast = AmbientCast(checkNotNull(AmbientSettings.read(config)), Random(23))
             var previous: AmbientBot? = null
             val seen = mutableSetOf<AmbientBot>()
@@ -57,7 +70,7 @@ class AmbientCastTest : FreeSpec({
             var lastRotation = 0L
             var old = emptyList<AmbientBot>()
             for (t in 0L..86400L step 5) {
-                val speech = cast.advance(t, emptySet(), true)
+                val speech = cast.advance(t, emptySet())
                 val visible = cast.visible.toList()
                 (visible.distinct().size in 2..4) shouldBe true
                 if (old.isNotEmpty() && old != visible) {
@@ -67,7 +80,7 @@ class AmbientCastTest : FreeSpec({
                 }
                 old = visible
                 if (speech != null) {
-                    val (speaker, line) = speech
+                    val (speaker, line) = speech.line
                     (t - lastSpeech in 540L..1020L) shouldBe true
                     (speaker in visible && line in speaker.lines) shouldBe true
                     speaker shouldNotBe previous
@@ -82,22 +95,77 @@ class AmbientCastTest : FreeSpec({
         }
     }
 
+    "six rotating names share the original interval and only visible participants can answer" {
+        withCatalog { config ->
+            config.setBoolean("enabled", true)
+            config.setInt("min-visible", 6)
+            config.setInt("max-visible", 6)
+            val settings = checkNotNull(AmbientSettings.read(config))
+            val cast = AmbientCast(settings, Random(45))
+            val seen = mutableSetOf<AmbientBot>()
+            var lastStart = 0L
+            var lastLine = 0L
+            var previous: AmbientSpeech? = null
+            val sizes = mutableSetOf<Int>()
+            for (t in 0L..86400L step 5) {
+                val speech = cast.advance(t, emptySet())
+                cast.visible.distinct().size shouldBe 6
+                seen.addAll(cast.visible)
+                if (speech == null) continue
+                speech.lines.all { it.speaker in cast.visible } shouldBe true
+                if (speech.previous == null) {
+                    (t - lastStart in 540L..1020L) shouldBe true
+                    lastStart = t
+                    sizes.add(speech.lines.size)
+                } else {
+                    speech.previous shouldBe previous
+                    speech.index shouldBe (checkNotNull(previous).index + 1)
+                    (t - lastLine in 10L..20L) shouldBe true
+                }
+                previous = speech
+                lastLine = t
+            }
+            seen.size shouldBe 10
+            sizes shouldBe setOf(1, 2, 3)
+        }
+    }
+
+    "a departure, player activity, a stalled timer or an empty audience cancels the rest of a dialogue" {
+        val settings = conversationSettings()
+        val actor = settings.characters.last().name.lowercase()
+        for (scenario in listOf("leave", "chat", "stall", "idle")) {
+            val cast = AmbientCast(settings, Random(4))
+            cast.advance(0, emptySet()) shouldBe null
+            checkNotNull(cast.advance(60, emptySet())).line.text shouldBe "начало"
+            when (scenario) {
+                "leave" -> cast.advance(65, setOf(actor)) shouldBe null
+                "chat" -> cast.advance(75, emptySet(), lastChat = 61) shouldBe null
+                "stall" -> cast.advance(90, emptySet()) shouldBe null
+                "idle" -> cast.idle()
+            }
+            for (t in 90L..115L step 5) cast.advance(t, emptySet()) shouldBe null
+        }
+        val cast = AmbientCast(settings, Random(4))
+        cast.advance(0, setOf(actor))
+        checkNotNull(cast.advance(60, setOf(actor))).lines.size shouldBe 1
+    }
+
     "one speaker exhausts their lines before recycling, pauses after idle and never catches up in a burst" {
         val bot = testCharacter()
         val cast = AmbientCast(testSettings(bot), Random(42))
-        cast.advance(0, emptySet(), true) shouldBe null
-        cast.advance(59, emptySet(), true) shouldBe null
-        cast.advance(60, emptySet(), false) shouldBe null
-        cast.advance(61, emptySet(), true) shouldBe null
-        val lines = (2..7).map { checkNotNull(cast.advance(it * 60L, emptySet(), true)).second }
+        cast.advance(0, emptySet()) shouldBe null
+        cast.advance(59, emptySet()) shouldBe null
+        cast.advance(60, emptySet(), lastChat = 59) shouldBe null
+        cast.advance(61, emptySet()) shouldBe null
+        val lines = (2..7).map { checkNotNull(cast.advance(it * 60L, emptySet())).line.text }
         lines.take(3).toSet() shouldBe bot.lines.toSet()
         lines.drop(3).toSet() shouldBe bot.lines.toSet()
         lines.zipWithNext().any { it.first == it.second } shouldBe false
-        cast.advance(6000, emptySet(), true) shouldNotBe null
-        cast.advance(6000, emptySet(), true) shouldBe null
+        cast.advance(6000, emptySet()) shouldNotBe null
+        cast.advance(6000, emptySet()) shouldBe null
         cast.idle()
-        cast.advance(8000, emptySet(), true) shouldBe null
-        cast.advance(8060, setOf(bot.name.lowercase()), true) shouldBe null
+        cast.advance(8000, emptySet()) shouldBe null
+        cast.advance(8060, setOf(bot.name.lowercase())) shouldBe null
         cast.visible.isEmpty() shouldBe true
     }
 })
@@ -114,3 +182,12 @@ internal fun withCatalog(block: (Config) -> Unit) {
 internal fun testCharacter() = AmbientBot("TestKedr", "Крестьянин", listOf("раз", "два", "три"))
 internal fun testSettings(bot: AmbientBot) =
     AmbientSettings(setOf("spawn", "survival"), 1..1, 2..2, 1..1, 20, listOf(bot))
+
+internal fun conversationSettings(): AmbientSettings {
+    val a = testCharacter()
+    val b = AmbientBot("TestOak", "Рыцарь", listOf("четыре", "пять"))
+    return testSettings(a).copy(
+        visible = 2..2, quietSeconds = 10, characters = listOf(a, b), dialoguePercent = 100,
+        dialogues = listOf(listOf(AmbientLine(a, "начало"), AmbientLine(b, "ответ"), AmbientLine(a, "конец"))),
+    )
+}

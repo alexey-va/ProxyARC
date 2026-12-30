@@ -56,6 +56,51 @@ class AmbientBotsTest : FreeSpec({
         }
     }
 
+    "a reply only reaches viewers who saw the preceding lines on this connection with both bots listed" {
+        Fixture(conversationSettings()).use { f ->
+            val viewer = f.join("spawn")
+            val transfer = f.join("survival")
+            val hidden = f.join("spawn")
+            hidden.chatMode = PlayerSettings.ChatMode.HIDDEN
+            val crowded = f.join("spawn")
+            repeat(79) { crowded.addReal("real$it") }
+            f.advance(61)
+            viewer.messages shouldBe listOf("[бот] TestKedr › начало")
+            transfer.messages shouldBe viewer.messages
+            f.bots.diagnostics() shouldContain "fullTabs=3 dialogues=1"
+            val late = f.join("survival")
+            transfer.connect("spawn")
+            hidden.chatMode = PlayerSettings.ChatMode.SHOWN
+            crowded.entries.clear()
+            f.advance(45)
+            viewer.messages shouldBe listOf("[бот] TestKedr › начало", "[бот] TestOak › ответ", "[бот] TestKedr › конец")
+            transfer.messages.size shouldBe 1
+            listOf(hidden, crowded, late).forEach { it.messages.size shouldBe 0 }
+        }
+    }
+
+    "optional interjections share one cooldown across bots, viewers and follow-up lines" {
+        val settings = conversationSettings()
+        val script = settings.dialogues.single().map { it.copy(text = "ой, ${it.text}") }
+        Fixture(settings.copy(dialogues = listOf(script), rarePrefixes = listOf("ой,"))).use { f ->
+            val first = f.join("spawn")
+            val second = f.join("survival")
+            f.advance(105)
+            first.messages shouldBe listOf("[бот] TestKedr › ой, начало", "[бот] TestOak › ответ", "[бот] TestKedr › конец")
+            second.messages shouldBe first.messages
+        }
+    }
+
+    "real chat between lines cancels every remaining reply even after the quiet period" {
+        Fixture(conversationSettings()).use { f ->
+            val viewer = f.join("survival")
+            f.advance(62)
+            f.bots.noteChat()
+            f.advance(45)
+            viewer.messages shouldBe listOf("[бот] TestKedr › начало")
+        }
+    }
+
     "transfers, TAB refresh and closing remove only owned rows, never replacements" {
         Fixture().use { f ->
             val viewer = f.join("spawn")
@@ -203,14 +248,14 @@ class AmbientBotsTest : FreeSpec({
     }
 })
 
-private class Fixture : AutoCloseable {
+private class Fixture(settings: AmbientSettings = testSettings(testCharacter())) : AutoCloseable {
     private val proxy = mockk<ProxyServer>()
     val clock = TestTaskScheduler()
-    val bot = testCharacter()
+    val bot = settings.characters.first()
     val online = mutableMapOf<UUID, Player>()
     private var now = 0L
     private val oldIsolation = Velocity.eventsChatIsolation
-    val bots = AmbientBots(proxy, testSettings(bot)) { now }
+    val bots = AmbientBots(proxy, settings) { now }
 
     init {
         every { proxy.getPlayer(any<UUID>()) } answers { Optional.ofNullable(online[firstArg<UUID>()]) }

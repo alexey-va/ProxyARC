@@ -7,6 +7,10 @@ max-visible: 4
 rotation-minutes: [6, 13]
 chat-minutes: [9, 17]
 quiet-seconds: 90
+# A dialogue replaces a single message. Replies pause for 10–20 seconds.
+dialogue-percent: 50
+# Only one of these optional interjections per hour across the whole cast.
+rare-prefixes: ['бля,', 'пиздец,', 'ух сука,', 'ебать,']
 
 # Plain text. Use an ArcRanks title for display only. [бот] is always added by code.
 characters:
@@ -49,7 +53,7 @@ characters:
   rikkoV:
     rank: Рыцарь
     lines:
-      - 'фух полсердца'
+      - 'ух сука, полсердца'
       - 'в данж взял стрелы. а лук забыл'
       - 'на выходе ещё сундук заметил'
       - 'зря я в эту паутину полез'
@@ -94,9 +98,75 @@ characters:
   plombir_x2:
     rank: Ремесленник
     lines:
-      - 'ну всё кирка на один удар'
+      - 'пиздец, кирка на один удар'
       - 'зарыл вход в свою же шахту'
       - 'спуск в шахту из подвала сделал'
       - 'гравий кончился наконец'
       - 'под железом алмазы были'
       - 'зачем мне 4 стака туфа хз'
+
+# Each line uses an exact character name followed by a colon and a space.
+dialogues:
+  mine_entrance:
+    - 'suxar9k: заделал вход в шахту и не вижу его'
+    - 'qNorth7: я поэтому столб из булыги ставлю'
+    - 'suxar9k: бля, нашёл. я на нём стоял'
+  fishing_week:
+    - 'Shprotka_: мне по заданию лосось остался'
+    - 'Taya_mint: а мне наоборот, треска не идёт'
+  forge_hopper:
+    - 'plombir_x2: плавку для кузницы не засчитало'
+    - 'v0lt_13: пломбир, слитки воронка забрала?'
+    - 'plombir_x2: а, надо ж было руками'
+  sheep_pen:
+    - 'nena_lu: Кедр, ты как из загона выходишь?'
+    - 'KedrFox: я через ковёр на заборе прыгаю'
+    - 'nena_lu: а я овец от калитки отпихиваю'
+  tower_window:
+    - 'rikkoV: Метрик, из бойниц удобно стрелять'
+    - 'Metrik_8: Хорошо, что на блок ниже сделал'
+  first_home:
+    - 'nena_lu: сухарь, ты всё ещё в норе?'
+    - 'suxar9k: ага, я там уже паркет постелил'
+  curtains:
+    - 'Taya_mint: Метрик, ты шторы из чего делал?'
+    - 'Metrik_8: Из флагов. По бокам окна повесил'
+  sugar_cane:
+    - 'v0lt_13: как же громко тростник собирается'
+    - 'KedrFox: я из-за этого ферму за сарай унёс'
+  turtle_flight:
+    - 'rikkoV: Норт, ты на черепахе летаешь?'
+    - 'qNorth7: ага, сверху проще искать деревни'
+  bait_menu:
+    - 'Shprotka_: пломбир, нашёл наживку в атласе?'
+    - 'plombir_x2: а атлас это /fish?'
+    - 'Shprotka_: ага, там и меняется)'
+  iron_pick:
+    - 'suxar9k: нашёл алмазы, а кирка каменная'
+    - 'plombir_x2: сухарь, железо рядом есть?'
+    - 'suxar9k: ага, сижу караулю пока плавится'
+  skoren_speed:
+    - 'Taya_mint: слезла со Скорена и как понесло'
+    - 'rikkoV: ага, я так с моста улетел'
+  wiring_space:
+    - 'Metrik_8: Вольт, сколько под проводку?'
+    - 'v0lt_13: мне бы два блока под полом'
+    - 'Metrik_8: Ровно столько и есть'
+  lily_bridge:
+    - 'KedrFox: Шпрот, ты кувшинки оставляешь?'
+    - 'Shprotka_: ага, у меня из них мостик)'
+  next_rank:
+    - 'qNorth7: Нена, тебе долго ещё до ранга?'
+    - 'nena_lu: а где глянуть?'
+    - 'qNorth7: я через /rank why смотрю'
+  cat_chest:
+    - 'plombir_x2: у кота теперь личный сундук'
+    - 'Taya_mint: пломбир, а что там?)'
+    - 'plombir_x2: пусто. он на нём сидит'
+  pier_lamp:
+    - 'v0lt_13: убрал фонарь с конца пирса'
+    - 'Shprotka_: ой, я по нему берег находила('
+  mill_view:
+    - 'KedrFox: у меня с поля мельницу не видно'
+    - 'Metrik_8: Там дуб прямо перед ней вырос'
+    - 'KedrFox: ебать, он вымахал за ночь'

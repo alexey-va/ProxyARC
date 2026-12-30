@@ -65,6 +65,8 @@ internal class AmbientBots(
     @Volatile private var lastChat = nowSeconds()
     private var deliveries = 0L
     private var errors = 0L
+    private var fullTabs = 0
+    private var nextRarePrefix = Long.MIN_VALUE
 
     @Synchronized
     fun start(scheduler: TaskScheduler) {
@@ -83,6 +85,7 @@ internal class AmbientBots(
     @Synchronized
     private fun refresh() {
         if (task == null) return
+        fullTabs = 0
         val online = proxy.allPlayers
         viewers.entries.removeIf { (id, view) -> !view.player.isActive || proxy.getPlayer(id).orElse(null) !== view.player }
         val occupied = mutableSetOf<String>()
@@ -104,17 +107,29 @@ internal class AmbientBots(
 
         Velocity.playerListAnnouncer?.snapshot()?.forEach { occupied.add(it.username.lowercase()) }
         val now = nowSeconds()
-        val speech = cast.advance(now, occupied, now - lastChat >= settings.quietSeconds)
-        val message = speech?.let { (speaker, line) -> speaker.message(line) }
+        val speech = cast.advance(now, occupied, lastChat)
+        val message = speech?.line?.let { (speaker, text) ->
+            val prefix = settings.rarePrefixes.firstOrNull { text.startsWith("$it ") }
+            when {
+                prefix == null -> speaker.message(text)
+                now < nextRarePrefix -> speaker.message(text.removePrefix(prefix).trimStart())
+                else -> {
+                    nextRarePrefix = now + 3600
+                    speaker.message(text)
+                }
+            }
+        }
         for (view in viewers.values) safely {
             val player = view.player
             if (!eligible(player)) return@safely
             view.reconcile(cast.visible)
-            if (speech != null && message != null && view.visible(speech.first) &&
+            if (cast.visible.isNotEmpty() && cast.visible.all(view::visible)) fullTabs++
+            if (speech != null && message != null && view.canHear(speech) &&
                 player.playerSettings.chatMode == PlayerSettings.ChatMode.SHOWN &&
-                !ProxyIgnores.ignores(player, speech.first.id) && nowSeconds() - lastChat >= settings.quietSeconds
+                nowSeconds() - lastChat >= settings.quietSeconds
             ) {
                 player.sendMessage(message)
+                view.heard = speech
                 deliveries++
             }
         }
@@ -133,7 +148,8 @@ internal class AmbientBots(
 
     @Synchronized
     fun diagnostics() = "ambientBots=${if (task == null) "cleanup" else "on"} " +
-        "cast=${cast.visible.size} viewers=${viewers.size} deliveries=$deliveries errors=$errors"
+        "cast=${cast.visible.size} viewers=${viewers.size} deliveries=$deliveries errors=$errors " +
+        "fullTabs=$fullTabs dialogues=${settings.dialogues.size} names=${cast.visible.joinToString(",") { it.name }}"
 
     @Synchronized
     override fun close() {
@@ -154,10 +170,24 @@ internal class AmbientBots(
     /** TAB can clear or replace entries on a transfer. Never remove another producer's entry. */
     private class Viewer(val player: Player) {
         private val owned = mutableMapOf<UUID, TabListEntry>()
+        private var connection = player.currentServer.orElse(null)
+        var heard: AmbientSpeech? = null
 
-        fun visible(bot: AmbientBot): Boolean = owned[bot.id]?.isListed == true
+        fun visible(bot: AmbientBot): Boolean {
+            val row = owned[bot.id] ?: return false
+            return row.isListed && player.tabList.getEntry(bot.id).orElse(null) === row
+        }
+
+        fun canHear(speech: AmbientSpeech): Boolean =
+            (speech.previous == null || heard === speech.previous) &&
+                speech.lines.all { visible(it.speaker) && !ProxyIgnores.ignores(player, it.speaker.id) }
 
         fun reconcile(cast: List<AmbientBot>) {
+            val current = player.currentServer.orElse(null)
+            if (connection !== current) {
+                connection = current
+                heard = null
+            }
             val tab = player.tabList
             val wanted = if (cast.isEmpty()) emptyList() else {
                 // Leave vanilla's 80 displayed slots to players first, including remote TAB profiles.
