@@ -41,7 +41,6 @@ internal data class AmbientSettings(
     val characters: List<AmbientBot>,
     val dialoguePercent: Int = 0,
     val dialogues: List<List<AmbientLine>> = emptyList(),
-    val rarePrefixes: List<String> = emptyList(),
 ) {
     companion object {
         private val nickname = Regex("[A-Za-z0-9_]{3,16}")
@@ -97,11 +96,9 @@ internal data class AmbientSettings(
                 require(script.zipWithNext().all { (a, b) -> a.speaker !== b.speaker }) { "Alternate speakers in $key" }
                 script
             }
-            val prefixes = config.stringListOrNull("rare-prefixes").orEmpty().map(String::trim).distinct()
-            require(prefixes.size <= 32 && prefixes.all(::validText)) { "Check rare-prefixes" }
             return AmbientSettings(
                 servers, min..max, minutes("rotation-minutes"), minutes("chat-minutes"), quiet, characters,
-                percent, dialogues, prefixes,
+                percent, dialogues,
             )
         }
     }

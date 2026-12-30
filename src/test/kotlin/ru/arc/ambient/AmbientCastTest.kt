@@ -22,9 +22,6 @@ class AmbientCastTest : FreeSpec({
             settings.dialoguePercent shouldBe 50
             settings.dialogues.size shouldBe 18
             settings.dialogues.flatten().size shouldBe 45
-            val texts = settings.characters.flatMap { it.lines } + settings.dialogues.flatten().map { it.text }
-            settings.rarePrefixes.size shouldBe 4
-            for (prefix in settings.rarePrefixes) texts.count { it.startsWith("$prefix ") } shouldBe 1
             for (bot in settings.characters) {
                 TextUtils.plain(bot.tabName) shouldBe "[бот] ${bot.rank} ${bot.name}"
                 bot.profile.name.startsWith("Bot_") shouldBe true

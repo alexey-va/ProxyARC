@@ -60,8 +60,6 @@ without that key keep their original single-line behavior.
 Replies follow 10–20 seconds apart. Player chat, a missing speaker, an empty
 audience or a delayed timer can interrupt the exchange. A viewer who missed
 a line or switched servers will not receive the rest. No chat is replayed.
-Optional interjections listed in `rare-prefixes` share a one-hour cooldown
-per running proxy. During the cooldown the rest of the line still appears.
 
 Tab shows `[бот] Ранг Ник`. Chat shows `[бот] Ник › реплика` with the rank
 on nickname hover. Display names, rank titles and lines are plain text. The

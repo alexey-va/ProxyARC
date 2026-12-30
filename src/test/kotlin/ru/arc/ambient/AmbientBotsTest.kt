@@ -79,14 +79,14 @@ class AmbientBotsTest : FreeSpec({
         }
     }
 
-    "optional interjections share one cooldown across bots, viewers and follow-up lines" {
+    "consecutive replies preserve the exact configured wording for every viewer" {
         val settings = conversationSettings()
-        val script = settings.dialogues.single().map { it.copy(text = "ой, ${it.text}") }
-        Fixture(settings.copy(dialogues = listOf(script), rarePrefixes = listOf("ой,"))).use { f ->
+        val script = settings.dialogues.single().map { it.copy(text = "бля, ${it.text}") }
+        Fixture(settings.copy(dialogues = listOf(script))).use { f ->
             val first = f.join("spawn")
             val second = f.join("survival")
             f.advance(105)
-            first.messages shouldBe listOf("[бот] TestKedr › ой, начало", "[бот] TestOak › ответ", "[бот] TestKedr › конец")
+            first.messages shouldBe script.map { "[бот] ${it.speaker.name} › ${it.text}" }
             second.messages shouldBe first.messages
         }
     }

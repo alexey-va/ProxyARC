@@ -66,7 +66,6 @@ internal class AmbientBots(
     private var deliveries = 0L
     private var errors = 0L
     private var fullTabs = 0
-    private var nextRarePrefix = Long.MIN_VALUE
 
     @Synchronized
     fun start(scheduler: TaskScheduler) {
@@ -108,17 +107,7 @@ internal class AmbientBots(
         Velocity.playerListAnnouncer?.snapshot()?.forEach { occupied.add(it.username.lowercase()) }
         val now = nowSeconds()
         val speech = cast.advance(now, occupied, lastChat)
-        val message = speech?.line?.let { (speaker, text) ->
-            val prefix = settings.rarePrefixes.firstOrNull { text.startsWith("$it ") }
-            when {
-                prefix == null -> speaker.message(text)
-                now < nextRarePrefix -> speaker.message(text.removePrefix(prefix).trimStart())
-                else -> {
-                    nextRarePrefix = now + 3600
-                    speaker.message(text)
-                }
-            }
-        }
+        val message = speech?.line?.let { (speaker, text) -> speaker.message(text) }
         for (view in viewers.values) safely {
             val player = view.player
             if (!eligible(player)) return@safely

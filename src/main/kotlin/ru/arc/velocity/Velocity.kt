@@ -77,7 +77,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 @Plugin(
     id = "proxyarc",
     name = "ProxyARC",
-    version = "1.0.49",
+    version = "1.0.50",
     dependencies = [
         Dependency(id = "tab", optional = true),
         Dependency(id = "velocityresourcepacks", optional = true),
