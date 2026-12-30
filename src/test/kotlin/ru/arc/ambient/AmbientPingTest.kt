@@ -17,6 +17,15 @@ class AmbientPingTest : FreeSpec({
     val cast = List(6) { AmbientBot("Ambient${it + 1}", "Крестьянин", emptyList()) }
     val listener = AmbientPing { cast }
 
+    "the tab total and ping count agree near capacity without hiding real players" {
+        for ((connected, expected) in listOf(0 to 6, 3 to 9, 98 to 100, 100 to 100, 101 to 101)) {
+            val event = pingEvent(ping(connected, 100).build())
+            listener.onPing(event)
+            displayOnline(connected, 100, cast.size) shouldBe expected
+            event.ping.players.orElseThrow().online shouldBe expected
+        }
+    }
+
     "adds six plain fictional nicknames once after the existing sample and preserves the ping fields" {
         val visible = SamplePlayer("VisiblePlayer", UUID.randomUUID())
         val original = ping(3, 100).samplePlayers(visible)

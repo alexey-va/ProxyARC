@@ -3,6 +3,7 @@ package ru.arc.core.modules
 import ru.arc.ambient.AmbientBotsModule
 import ru.arc.ambient.AmbientPing
 import ru.arc.ambient.AmbientTabOnline
+import ru.arc.ambient.displayOnline
 import ru.arc.core.PluginModule
 import ru.arc.core.ScheduledTask
 import ru.arc.core.Tasks
@@ -105,8 +106,8 @@ object ListenersModule : PluginModule {
                 server.channelRegistrar.register(SEAT_NAME_TAG_CHANNEL)
                 register(seats)
                 tabOnline = AmbientTabOnline(me.neznamy.tab.api.TabAPI.getInstance()) {
-                    maxOf(server.playerCount, Velocity.playerListAnnouncer?.snapshot()?.size ?: 0) +
-                        AmbientBotsModule.listed().size
+                    val connected = maxOf(server.playerCount, Velocity.playerListAnnouncer?.snapshot()?.size ?: 0)
+                    displayOnline(connected, server.configuration.showMaxPlayers, AmbientBotsModule.listed().size)
                 }
             } catch (missing: ClassNotFoundException) {
                 Velocity.requireLogger().warn("TAB API is unavailable for nametags and online display", missing)

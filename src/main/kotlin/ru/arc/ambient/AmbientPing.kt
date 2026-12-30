@@ -5,6 +5,12 @@ import com.velocitypowered.api.event.Subscribe
 import com.velocitypowered.api.event.proxy.ProxyPingEvent
 import com.velocitypowered.api.proxy.server.ServerPing.SamplePlayer
 
+/** Reserve the advertised capacity for real connections first, including on an oversubscribed proxy. */
+internal fun displayOnline(connected: Int, maximum: Int, extras: Int): Int {
+    val limit = if (maximum > 0) maximum else Int.MAX_VALUE
+    return connected + minOf(extras, (limit - connected).coerceAtLeast(0))
+}
+
 internal class AmbientPing(private val cast: () -> List<AmbientBot>) {
     @Subscribe(order = PostOrder.LAST)
     fun onPing(event: ProxyPingEvent) {
@@ -13,11 +19,11 @@ internal class AmbientPing(private val cast: () -> List<AmbientBot>) {
         val players = ping.players.orElse(null) ?: return
         if (players.online < 0) return
 
-        val limit = if (players.max > 0) players.max else Int.MAX_VALUE
-        val slots = limit - players.online
+        val roster = cast()
+        val slots = displayOnline(players.online, players.max, roster.size) - players.online
         if (slots <= 0) return
 
-        val additions = cast().distinctBy(AmbientBot::id).filterNot { bot ->
+        val additions = roster.distinctBy(AmbientBot::id).filterNot { bot ->
             players.sample.any { it.id == bot.id || bot.name.equals(it.name, ignoreCase = true) }
         }.take(slots)
         if (additions.isEmpty()) return

@@ -28,6 +28,16 @@ import java.util.Optional
 import java.util.UUID
 
 class AmbientBotsTest : FreeSpec({
+    "a replacement runtime respects quiet time even when the first opening comes sooner" {
+        Fixture(testSettings(testCharacter()).copy(quietSeconds = 90)).use { f ->
+            val viewer = f.join("spawn")
+            f.advance(61)
+            viewer.messages.size shouldBe 0
+            f.advance(60)
+            viewer.messages.size shouldBe 1
+        }
+    }
+
     "the server list has the cast before anyone joins and the first viewer starts a fresh chat interval" {
         Fixture().use { f ->
             f.advance(116)

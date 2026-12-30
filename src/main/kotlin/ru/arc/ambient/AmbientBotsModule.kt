@@ -63,7 +63,8 @@ internal class AmbientBots(
     private val cast = AmbientCast(settings)
     private val viewers = mutableMapOf<UUID, Viewer>()
     private var task: ScheduledTask? = null
-    @Volatile private var lastChat: Long? = null
+    // A replacement runtime cannot rule out player chat just before the reload.
+    @Volatile private var lastChat = nowSeconds()
     @Volatile var listed: List<AmbientBot> = emptyList()
         private set
     private var deliveries = 0L
@@ -114,7 +115,7 @@ internal class AmbientBots(
             if (cast.visible.isNotEmpty() && cast.visible.all(view::visible)) fullTabs++
             if (speech != null && message != null && view.canHear(speech) &&
                 player.playerSettings.chatMode == PlayerSettings.ChatMode.SHOWN &&
-                lastChat?.let { nowSeconds() - it >= settings.quietSeconds } != false
+                nowSeconds() - lastChat >= settings.quietSeconds
             ) {
                 player.sendMessage(message)
                 view.heard = speech
