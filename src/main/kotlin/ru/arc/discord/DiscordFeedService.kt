@@ -274,7 +274,7 @@ internal class DiscordFeedService(
         val description = StringBuilder()
         for ((index, name) in names.withIndex()) {
             val player = DiscordTextSafety.markdown(name, name.length)
-            val separator = if (index == 0) "" else ", "
+            val separator = if (index == 0) "" else "\n"
             if (description.length + separator.length + player.length > MessageEmbed.DESCRIPTION_MAX_LENGTH) {
                 builder.setFooter("Показано $index из ${names.size}.")
                 break

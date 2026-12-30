@@ -9,7 +9,7 @@ import ru.arc.config.Config
 
 class DiscordPlayerListUpdateTest : FreeSpec({
     "public network status" - {
-        "shows one alphabetical list across all servers, including players in transit" {
+        "shows one name per line in alphabetical order across all servers, including players in transit" {
             val feed = playerListFeed(title = "Игроки на сервере (%amount%/%max%)")
             val snapshot = DiscordNetworkSnapshot(
                 listOf(
@@ -23,7 +23,7 @@ class DiscordPlayerListUpdateTest : FreeSpec({
             val embed = feed.buildPlayerListEmbed(snapshot)
 
             embed.author?.name shouldBe "Игроки в сети (3/100)"
-            embed.description shouldBe "\\_Alex\\_, bob, Zed"
+            embed.description shouldBe "\\_Alex\\_\nbob\nZed"
             embed.fields shouldBe emptyList()
             embed.footer shouldBe null
             embed.isSendable shouldBe true
@@ -56,7 +56,7 @@ class DiscordPlayerListUpdateTest : FreeSpec({
                 val snapshot = DiscordNetworkSnapshot(names.map { DiscordOnlinePlayer(it, "spawn") }, setOf("spawn"))
                 val embed = feed.buildPlayerListEmbed(snapshot)
                 val description = requireNotNull(embed.description)
-                val shown = description.split(", ")
+                val shown = description.lines()
 
                 embed.author?.name shouldBe "Игроки в сети ($size/100)"
                 embed.fields shouldBe emptyList()
