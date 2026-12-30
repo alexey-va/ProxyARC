@@ -4,6 +4,8 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FreeSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.format.NamedTextColor.WHITE
 import ru.arc.config.Config
 import ru.arc.util.TextUtils
 import java.nio.file.Files
@@ -25,7 +27,7 @@ class AmbientCastTest : FreeSpec({
             val texts = settings.characters.flatMap { it.lines } + settings.dialogues.flatten().map { it.text }
             texts.all { it == it.lowercase() && it.none { c -> c in ".,…" } } shouldBe true
             for (bot in settings.characters) {
-                TextUtils.plain(bot.tabName) shouldBe "${bot.rank} ${bot.name}"
+                TextUtils.plain(bot.tabName).matches(Regex("[\uE5A1-\uE5A9] ${bot.name} {4}")) shouldBe true
                 bot.profile.name shouldBe bot.name
                 val chat = TextUtils.plain(bot.message("<red>привет"))
                 chat.matches(Regex("\uE514 [\uE5A1-\uE5A9] ${bot.name} <red>привет")) shouldBe true
@@ -37,12 +39,18 @@ class AmbientCastTest : FreeSpec({
         val titles = listOf("Поселенец", "Крестьянин", "Горожанин", "Мастер", "Рыцарь", "Барон", "Граф", "Князь", "Цезарь")
         titles.forEachIndexed { index, rank ->
             val bot = AmbientBot("Frost", rank, emptyList())
+            bot.tabName shouldBe Component.text(('\uE5A1' + index).toString(), WHITE)
+                .append(Component.text(" Frost    ", WHITE))
+            bot.tabOrder shouldBe index - titles.size
             TextUtils.plain(bot.message("тпа")) shouldBe "\uE514 ${'\uE5A1' + index} Frost тпа"
         }
         val artisan = AmbientBot("Frost", "Ремесленник", emptyList())
-        TextUtils.plain(artisan.tabName) shouldBe "Мастер Frost"
+        TextUtils.plain(artisan.tabName) shouldBe "\uE5A4 Frost    "
+        artisan.tabOrder shouldBe -6
         TextUtils.plain(artisan.message("тпа")) shouldBe "\uE514 \uE5A4 Frost тпа"
         val custom = AmbientBot("Frost", "<gold>ранг", emptyList())
+        TextUtils.plain(custom.tabName) shouldBe "<gold>ранг Frost    "
+        custom.tabOrder shouldBe -10
         TextUtils.plain(custom.message("а | б")) shouldBe "\uE514 <gold>ранг Frost а | б"
     }
 

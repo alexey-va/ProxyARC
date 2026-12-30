@@ -3,7 +3,6 @@ package ru.arc.ambient
 import com.velocitypowered.api.util.GameProfile
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.NamedTextColor.WHITE
-import net.kyori.adventure.text.format.TextColor
 import ru.arc.chat.ExternalChatRenderer
 import ru.arc.config.Config
 import java.util.UUID
@@ -15,9 +14,11 @@ internal class AmbientBot(val name: String, rank: String, val lines: List<String
     val profile = GameProfile(id, name, emptyList())
     // Older catalogs use the former ArcRanks title for artisan.
     val rank = if (rank == "Ремесленник") "Мастер" else rank
-    val tabName: Component = Component.text("${this.rank} ", TextColor.color(0xE6C687))
-        .append(Component.text(name, TextColor.color(0x72B8E6)))
     private val badge = Component.text(rankGlyphs[this.rank] ?: this.rank, WHITE)
+    // TAB's clanless suffix is one space for the empty tag and three for right padding.
+    val tabName: Component = badge.append(Component.text(" $name    ", WHITE))
+    // Vanilla sorts descending. Unteamed entries at zero would precede TAB's player teams.
+    val tabOrder: Int = rankGlyphs.keys.indexOf(this.rank) - rankGlyphs.size
 
     fun message(line: String): Component = chat.renderGlobal(name, badge, line)
 

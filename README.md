@@ -59,8 +59,10 @@ a single line. Set `dialogue-percent` to 0 for singles only.
 
 Player chat, a missing speaker, an empty audience or a delayed timer can
 interrupt an exchange. Viewers who missed a line or switched servers will
-not receive the rest. No chat is replayed. Tab shows `Ранг Ник`. In-game global
-chat uses the channel icon, ArcRanks badge, nickname and literal message
+not receive the rest. No chat is replayed. Tab uses the same white ArcRanks
+badge and nickname spacing as a player without a clan. Negative list orders
+keep these rows below real profiles, ordered by descending rank and then name.
+In-game global chat uses the channel icon, ArcRanks badge, nickname and literal message
 separated by single spaces. The prefix shows Moscow time on hover, with
 no private-message action. Nickname and message colors follow
 `modules/chat-style.yml`. The former artisan title Ремесленник maps to

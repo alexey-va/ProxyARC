@@ -28,6 +28,20 @@ import java.util.Optional
 import java.util.UUID
 
 class AmbientBotsTest : FreeSpec({
+    "the actual TAB entry uses the rank badge below player teams and is removed on shutdown" {
+        Fixture().use { f ->
+            val viewer = f.join("spawn")
+            val real = viewer.addReal("GuestPlayer")
+            f.advance(1)
+            verify(exactly = 1) { viewer.tab.buildEntry(f.bot.profile, f.bot.tabName, any(), 0, null, true, -8, any()) }
+            f.bots.close()
+            viewer.entries.keys shouldBe setOf(real)
+            f.bots.listed.isEmpty() shouldBe true
+            f.advance(180)
+            viewer.messages.isEmpty() shouldBe true
+        }
+    }
+
     "a replacement runtime respects quiet time even when the first opening comes sooner" {
         Fixture(testSettings(testCharacter()).copy(quietSeconds = 90)).use { f ->
             val viewer = f.join("spawn")
@@ -330,7 +344,7 @@ private class Viewer(name: String, backend: String) {
         every { tab.getEntry(any()) } answers { Optional.ofNullable(entries[firstArg<UUID>()]) }
         every { tab.containsEntry(any()) } answers { firstArg<UUID>() in entries }
         every { tab.removeEntry(any()) } answers { Optional.ofNullable(entries.remove(firstArg<UUID>())) }
-        every { tab.buildEntry(any(), any(), any(), any(), null, true) } answers { entry(firstArg()) }
+        every { tab.buildEntry(any(), any(), any(), any(), null, true, any(), any()) } answers { entry(firstArg()) }
         every { tab.addEntry(any()) } answers {
             val row = firstArg<TabListEntry>()
             check(entries.putIfAbsent(row.profile.id, row) == null)

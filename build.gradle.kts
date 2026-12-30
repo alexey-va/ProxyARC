@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "ru.arc"
-version = "1.0.54"
+version = "1.0.55"
 description = "ProxyARC Velocity plugin"
 
 val arcCoreVersion = "2.7.101"
@@ -46,9 +46,10 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-jdk8:1.10.2")
 
-    compileOnly("com.velocitypowered:velocity-api:3.3.0-SNAPSHOT")
-    testImplementation("com.velocitypowered:velocity-api:3.3.0-SNAPSHOT")
-    kapt("com.velocitypowered:velocity-api:3.3.0-SNAPSHOT")
+    val velocityApi = "com.velocitypowered:velocity-api:3.4.0-SNAPSHOT"
+    compileOnly(velocityApi)
+    testImplementation(velocityApi)
+    kapt(velocityApi)
     compileOnly("net.luckperms:api:5.4")
     testImplementation("net.luckperms:api:5.4")
     compileOnly("net.skinsrestorer:skinsrestorer-api:15.12.6")

@@ -207,7 +207,7 @@ internal class AmbientBots(
             for (bot in wanted) {
                 if (bot.id in owned || tab.containsEntry(bot.id)) continue
                 val entry = TabListEntry.builder().tabList(tab).profile(bot.profile)
-                    .displayName(bot.tabName).gameMode(0).listed(true).build()
+                    .displayName(bot.tabName).gameMode(0).listed(true).listOrder(bot.tabOrder).build()
                 owned[bot.id] = entry
                 tab.addEntry(entry)
             }

@@ -42,9 +42,9 @@ class ExternalChatRendererTest : FreeSpec({
         val body = Component.text("hello").append(Component.text("link", NamedTextColor.AQUA).clickEvent(ClickEvent.openUrl(url)))
         val runs = runs(renderer.render(playerId, "GrocerMC", body, ::line).join())
         runs.single { it.first == "" }.second.color() shouldBe NamedTextColor.WHITE
-        runs.single { it.first == "GrocerMC" }.second.color()?.asHexString() shouldBe "#72b8e6"
+        runs.single { it.first == "GrocerMC" }.second.color()?.value() shouldBe 0x72b8e6
         // ARC ChatMessageColorizer: global base #CFE7FF, FNV-1a nickname hue, amplitude 30 degrees.
-        runs.single { it.first == "hello" }.second.color()?.asHexString() shouldBe "#cfe1ff"
+        runs.single { it.first == "hello" }.second.color()?.value() shouldBe 0xcfe1ff
         runs.single { it.first == "link" }.second.color() shouldBe NamedTextColor.AQUA
         runs.single { it.first == "link" }.second.clickEvent() shouldBe ClickEvent.openUrl(url)
     }
@@ -55,7 +55,7 @@ class ExternalChatRendererTest : FreeSpec({
         val chat = renderer.renderGlobal("GrocerMC", badge, "<red>тпа", LocalTime.of(9, 5, 7))
         TextUtils.plain(chat) shouldBe "\uE514 \uE5A1 GrocerMC <red>тпа"
         val parts = runs(chat).filterNot { it.first.isBlank() }
-        parts.map { it.second.color()?.asHexString() } shouldBe listOf("#ffffff", "#ffffff", "#72b8e6", "#cfe1ff")
+        parts.map { it.second.color()?.value() } shouldBe listOf(0xffffff, 0xffffff, 0x72b8e6, 0xcfe1ff)
         parts.all { it.second.clickEvent() == null } shouldBe true
         val time = Component.text("Отправленное время: ", NamedTextColor.YELLOW)
             .append(Component.text("09:05:07", NamedTextColor.GOLD))
