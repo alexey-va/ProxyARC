@@ -94,6 +94,7 @@ object ListenersModule : PluginModule {
         register(packs)
         mirror = PackMirror.start(server, plugin, packs, Tasks.scheduler, Velocity.requireLogger())
         register(ChatListener(firstJoinData))
+        register(AmbientBotsModule)
         register(AmbientPing(AmbientBotsModule::listed))
         register(RestartKickListener())
         register(ConnectionDiagnosticsListener(Velocity.requireLogger(), Velocity.isShuttingDown::get))

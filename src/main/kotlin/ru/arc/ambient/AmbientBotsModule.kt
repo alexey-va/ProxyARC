@@ -1,5 +1,8 @@
 package ru.arc.ambient
 
+import com.velocitypowered.api.event.PostOrder
+import com.velocitypowered.api.event.Subscribe
+import com.velocitypowered.api.event.player.ServerPostConnectEvent
 import com.velocitypowered.api.proxy.Player
 import com.velocitypowered.api.proxy.ProxyServer
 import com.velocitypowered.api.proxy.player.PlayerSettings
@@ -47,13 +50,19 @@ internal object AmbientBotsModule : PluginModule {
         invalid = false
     }
 
+    // Velocity has installed the destination connection and processed the backend's join packet.
+    @Subscribe(order = PostOrder.LAST)
+    fun onServerPostConnect(event: ServerPostConnectEvent) {
+        runtime?.refreshTab(event.player)
+    }
+
     fun noteChat() = runtime?.noteChat()
     fun listed(): List<AmbientBot> = runtime?.listed.orEmpty()
     fun status() = runtime?.status() ?: if (invalid) "ошибка" else "выключены"
     fun diagnostics() = runtime?.diagnostics() ?: "ambientBots=off invalidConfig=$invalid"
 }
 
-/** Timer and teardown share a lock. No synthetic Player, signed chat, network publication or persistence. */
+/** Transfers, timer and teardown share a lock. No synthetic Player or signed chat. */
 internal class AmbientBots(
     private val proxy: ProxyServer,
     private val settings: AmbientSettings,
@@ -69,7 +78,7 @@ internal class AmbientBots(
         private set
     private var deliveries = 0L
     private var errors = 0L
-    private var fullTabs = 0
+    private var postConnectTabs = 0L
 
     @Synchronized
     fun start(scheduler: TaskScheduler) {
@@ -85,34 +94,54 @@ internal class AmbientBots(
         player.isActive && player.currentServer.orElse(null)?.serverInfo?.name?.lowercase() in settings.servers &&
             Velocity.eventsChatIsolation?.isIsolated(player) != true && !ProxyIgnores.ignoresEveryone(player)
 
+    private fun viewerFor(player: Player): Viewer? {
+        val id = player.uniqueId
+        val previous = viewers[id]
+        if (previous != null && previous.player !== player) viewers.remove(id)
+        if (eligible(player)) return viewers.getOrPut(id) { Viewer(player) }
+        viewers[id]?.reconcile(emptyList())
+        viewers.remove(id)
+        return null
+    }
+
+    private fun occupiedNames(online: Collection<Player>): Set<String> {
+        val names = online.mapTo(mutableSetOf()) { it.username.lowercase() }
+        Velocity.playerListAnnouncer?.snapshot()?.forEach { names.add(it.username.lowercase()) }
+        return names
+    }
+
+    /** A transfer repairs just this viewer. Only the timer advances an existing cast and its chat. */
+    @Synchronized
+    fun refreshTab(player: Player) {
+        if (task == null) return
+        safely {
+            if (!player.isActive || proxy.getPlayer(player.uniqueId).orElse(null) !== player) return@safely
+            val view = viewerFor(player) ?: return@safely
+            val occupied = occupiedNames(proxy.allPlayers)
+            if (listed.isEmpty()) {
+                // A first login may precede the initial timer tick.
+                cast.advance(nowSeconds(), occupied, hasAudience = false)
+                listed = cast.visible.toList()
+            }
+            view.reconcile(listed, occupied)
+            if (view.fullTab) postConnectTabs++
+        }
+    }
+
     @Synchronized
     private fun refresh() {
         if (task == null) return
-        fullTabs = 0
         val online = proxy.allPlayers
         viewers.entries.removeIf { (id, view) -> !view.player.isActive || proxy.getPlayer(id).orElse(null) !== view.player }
-        val occupied = mutableSetOf<String>()
-        for (player in online) {
-            occupied.add(player.username.lowercase())
-            safely {
-                if (eligible(player)) {
-                    viewers.getOrPut(player.uniqueId) { Viewer(player) }
-                } else {
-                    viewers[player.uniqueId]?.let { it.reconcile(emptyList()) }
-                    viewers.remove(player.uniqueId)
-                }
-            }
-        }
-        Velocity.playerListAnnouncer?.snapshot()?.forEach { occupied.add(it.username.lowercase()) }
+        for (player in online) safely { viewerFor(player) }
         val now = nowSeconds()
-        val speech = cast.advance(now, occupied, lastChat, viewers.isNotEmpty())
+        val speech = cast.advance(now, occupiedNames(online), lastChat, viewers.isNotEmpty())
         listed = cast.visible.toList()
         val message = speech?.line?.let { (speaker, text) -> speaker.message(text) }
         for (view in viewers.values) safely {
             val player = view.player
             if (!eligible(player)) return@safely
             view.reconcile(cast.visible)
-            if (cast.visible.isNotEmpty() && cast.visible.all(view::visible)) fullTabs++
             if (speech != null && message != null && view.canHear(speech) &&
                 player.playerSettings.chatMode == PlayerSettings.ChatMode.SHOWN &&
                 nowSeconds() - lastChat >= settings.quietSeconds
@@ -138,7 +167,8 @@ internal class AmbientBots(
     @Synchronized
     fun diagnostics() = "ambientBots=${if (task == null) "cleanup" else "on"} " +
         "cast=${cast.visible.size} viewers=${viewers.size} deliveries=$deliveries errors=$errors " +
-        "fullTabs=$fullTabs dialogues=${settings.dialogues.size} target=${cast.targetVisible} " +
+        "fullTabs=${viewers.values.count { it.fullTab }} dialogues=${settings.dialogues.size} " +
+        "target=${cast.targetVisible} postConnectTabs=$postConnectTabs " +
         "names=${cast.visible.joinToString(",") { it.name }}"
 
     @Synchronized
@@ -163,6 +193,8 @@ internal class AmbientBots(
         private val owned = mutableMapOf<UUID, TabListEntry>()
         private var connection = player.currentServer.orElse(null)
         var heard: AmbientSpeech? = null
+        var fullTab = false
+            private set
 
         fun visible(bot: AmbientBot): Boolean {
             val row = owned[bot.id] ?: return false
@@ -173,19 +205,18 @@ internal class AmbientBots(
             (speech.previous == null || heard === speech.previous) &&
                 speech.lines.all { visible(it.speaker) && !ProxyIgnores.ignores(player, it.speaker.id) }
 
-        fun reconcile(cast: List<AmbientBot>) {
+        fun reconcile(cast: List<AmbientBot>, occupied: Set<String> = emptySet()) {
+            fullTab = false
             val current = player.currentServer.orElse(null)
-            if (connection !== current) {
-                connection = current
-                heard = null
-            }
+            val switched = connection !== current
+            if (switched) heard = null
             val tab = player.tabList
             val wanted = if (cast.isEmpty()) emptyList() else {
                 // Leave vanilla's 80 displayed slots to players first, including remote TAB profiles.
                 val entries = tab.entries
                 val others = entries.filter { owned[it.profile.id] !== it && it.isListed }
                 cast.filter { bot ->
-                    others.none { it.profile.name.equals(bot.name, true) }
+                    bot.name.lowercase() !in occupied && others.none { it.profile.name.equals(bot.name, true) }
                 }.take((80 - others.size).coerceAtLeast(0))
             }
             var removalFailure: RuntimeException? = null
@@ -193,7 +224,8 @@ internal class AmbientBots(
                 try {
                     when {
                         tab.getEntry(id).orElse(null) !== entry -> true
-                        wanted.any { it.id == id } -> false
+                        // A client may have discarded old rows even if the proxy retained them.
+                        !switched && wanted.any { it.id == id } && entry.isListed -> false
                         else -> {
                             tab.removeEntry(id)
                             true
@@ -212,6 +244,8 @@ internal class AmbientBots(
                 owned[bot.id] = entry
                 tab.addEntry(entry)
             }
+            connection = current
+            fullTab = cast.isNotEmpty() && cast.all(::visible)
         }
     }
 }

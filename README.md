@@ -85,6 +85,10 @@ two- or three-line scripts, written as `'nickname: text'`. The least
 recently used eligible script takes priority. If none fits, the cast uses
 a single line. Set `dialogue-percent` to 0 for singles only.
 
+On login and backend transfers, `ServerPostConnectEvent` restores the arriving
+player's rows immediately. The five-second timer still repairs dropped rows and
+drives rotation and chat. A transfer never starts a chat turn or advances a dialogue.
+
 Player chat, a missing speaker, an empty audience or a delayed timer can
 interrupt an exchange. Viewers who missed a line or switched servers will
 not receive the rest. No chat is replayed. Tab uses the same white ArcRanks
@@ -117,7 +121,8 @@ Invalid timing or character data in an enabled catalog stops the feature
 until corrected and reloaded. Use
 `/proxyarc admin` for the switch state and the local console's `/proxyarc debug`
 for the active nicknames, viewer count, deliveries and errors. `fullTabs` counts
-viewers with the entire active cast listed in Velocity at the latest refresh.
+viewers with the entire active cast listed in Velocity at their latest refresh.
+`postConnectTabs` counts complete updates triggered by a login or transfer.
 
 ## Vote callback ingress
 

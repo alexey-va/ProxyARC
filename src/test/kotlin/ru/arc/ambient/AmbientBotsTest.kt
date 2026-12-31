@@ -1,5 +1,6 @@
 package ru.arc.ambient
 
+import com.velocitypowered.api.event.player.ServerPostConnectEvent
 import com.velocitypowered.api.proxy.Player
 import com.velocitypowered.api.proxy.ProxyServer
 import com.velocitypowered.api.proxy.ServerConnection
@@ -147,6 +148,75 @@ class AmbientBotsTest : FreeSpec({
         }
     }
 
+    "post-connect restores just the arriving viewer before the next timer tick" {
+        Fixture().use { f ->
+            val first = f.join("spawn")
+            val real = first.addReal("Alice")
+            f.bots.refreshTab(first.player)
+            first.entries.keys shouldBe setOf(real, f.bot.id)
+            val second = f.join("survival")
+            f.bots.refreshTab(second.player)
+            f.advance(1)
+            first.entries.remove(f.bot.id)
+            first.connect("survival")
+            f.bots.refreshTab(first.player)
+            first.entries.keys shouldBe setOf(real, f.bot.id)
+            f.bots.refreshTab(first.player)
+            verify(exactly = 2) { first.tab.addEntry(any()) }
+            verify(exactly = 1) { second.tab.addEntry(any()) }
+            f.bots.diagnostics() shouldContain "fullTabs=2"
+            first.connect("parkour")
+            f.bots.refreshTab(first.player)
+            first.entries.keys shouldBe setOf(real)
+            first.connect("spawn")
+            f.bots.refreshTab(first.player)
+            first.entries.keys shouldBe setOf(real, f.bot.id)
+            first.messages.isEmpty() shouldBe true
+            f.clock.timerCount() shouldBe 1
+        }
+    }
+
+    "a new backend reissues retained rows once and leaves replacement rows alone" {
+        Fixture().use { f ->
+            val viewer = f.join("spawn")
+            f.advance(1)
+            val previous = viewer.entries.getValue(f.bot.id)
+            viewer.connect("survival")
+            f.bots.refreshTab(viewer.player)
+            (viewer.entries.getValue(f.bot.id) === previous) shouldBe false
+            f.advance(5)
+            verify(exactly = 2) { viewer.tab.addEntry(any()) }
+            viewer.addReal("Replacement", f.bot.id)
+            viewer.connect("spawn")
+            f.bots.refreshTab(viewer.player)
+            viewer.entries.getValue(f.bot.id).profile.name shouldBe "Replacement"
+            verify(exactly = 1) { viewer.tab.removeEntry(f.bot.id) }
+        }
+    }
+
+    "late callbacks, a real name collision and a stopped module cannot create stale rows" {
+        Fixture().use { f ->
+            val former = f.join("spawn")
+            f.advance(1)
+            val replacement = Viewer("GuestNew", "survival")
+            every { replacement.player.uniqueId } returns former.player.uniqueId
+            f.online[former.player.uniqueId] = replacement.player
+            f.bots.refreshTab(replacement.player)
+            former.entries.clear()
+            f.bots.refreshTab(former.player)
+            former.entries.isEmpty() shouldBe true
+            replacement.entries.keys shouldBe setOf(f.bot.id)
+            f.join("parkour", "testKEDR")
+            replacement.connect("spawn")
+            f.bots.refreshTab(replacement.player)
+            replacement.entries.isEmpty() shouldBe true
+            f.bots.close()
+            f.bots.refreshTab(replacement.player)
+            f.bots.listed.isEmpty() shouldBe true
+            f.clock.timerCount() shouldBe 0
+        }
+    }
+
     "transfers, TAB refresh and closing remove only owned rows, never replacements" {
         Fixture().use { f ->
             val viewer = f.join("spawn")
@@ -266,10 +336,20 @@ class AmbientBotsTest : FreeSpec({
                 Velocity.dataFolder = root
                 Velocity.proxyServer = server
                 AmbientBotsModule.init()
+                AmbientBotsModule.onServerPostConnect(ServerPostConnectEvent(viewer.player, null))
+                viewer.entries.isEmpty() shouldBe true
                 clock.timerCount() shouldBe 0
                 val config = ProxyConfigs.module(root, "ambient-bots.yml")
                 config.setBoolean("enabled", true)
                 AmbientBotsModule.reload()
+                AmbientBotsModule.onServerPostConnect(ServerPostConnectEvent(viewer.player, null))
+                (viewer.entries.size in 2..4) shouldBe true
+                val joined = viewer.entries.keys.toSet()
+                viewer.entries.clear()
+                viewer.connect("survival")
+                AmbientBotsModule.onServerPostConnect(ServerPostConnectEvent(viewer.player, mockk()))
+                viewer.entries.keys shouldBe joined
+                AmbientBotsModule.diagnostics() shouldContain "postConnectTabs=2"
                 clock.advanceMs(1000)
                 (viewer.entries.size in 2..4) shouldBe true
                 AmbientBotsModule.reload()
