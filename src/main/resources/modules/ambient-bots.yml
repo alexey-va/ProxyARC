@@ -1,5 +1,7 @@
 # Display only. These characters never join the proxy or the network roster.
 enabled: false
+# Enable speech separately. The roster and its rotation also work without chat.
+chat-enabled: false
 servers: [spawn, survival]
 min-visible: 2
 max-visible: 4

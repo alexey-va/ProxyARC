@@ -43,6 +43,24 @@ class AmbientBotsTest : FreeSpec({
         }
     }
 
+    "muting skips both singles and scripted replies and leaves transfer repairs active" {
+        for (settings in listOf(testSettings(testCharacter()), conversationSettings())) {
+            Fixture(settings.copy(chatEnabled = false)).use { f ->
+                val viewer = f.join("spawn")
+                f.advance(90)
+                viewer.entries.keys shouldBe settings.characters.map { it.id }.toSet()
+                viewer.entries.clear()
+                viewer.connect("survival")
+                f.bots.refreshTab(viewer.player)
+                viewer.entries.keys shouldBe settings.characters.map { it.id }.toSet()
+                f.advance(120)
+                viewer.messages.isEmpty() shouldBe true
+                f.bots.diagnostics() shouldContain "chat=off"
+                f.bots.diagnostics() shouldContain "deliveries=0 errors=0"
+            }
+        }
+    }
+
     "a replacement runtime respects quiet time even when the first opening comes sooner" {
         Fixture(testSettings(testCharacter()).copy(quietSeconds = 90)).use { f ->
             val viewer = f.join("spawn")
@@ -341,7 +359,9 @@ class AmbientBotsTest : FreeSpec({
                 clock.timerCount() shouldBe 0
                 val config = ProxyConfigs.module(root, "ambient-bots.yml")
                 config.setBoolean("enabled", true)
+                config.setBoolean("chat-enabled", true)
                 AmbientBotsModule.reload()
+                AmbientBotsModule.diagnostics() shouldContain "chat=on"
                 AmbientBotsModule.onServerPostConnect(ServerPostConnectEvent(viewer.player, null))
                 (viewer.entries.size in 2..4) shouldBe true
                 val joined = viewer.entries.keys.toSet()
@@ -352,7 +372,9 @@ class AmbientBotsTest : FreeSpec({
                 AmbientBotsModule.diagnostics() shouldContain "postConnectTabs=2"
                 clock.advanceMs(1000)
                 (viewer.entries.size in 2..4) shouldBe true
+                config.setBoolean("chat-enabled", false)
                 AmbientBotsModule.reload()
+                AmbientBotsModule.diagnostics() shouldContain "chat=off"
                 clock.timerCount() shouldBe 1
                 clock.advanceMs(1000)
                 (viewer.entries.size in 2..4) shouldBe true

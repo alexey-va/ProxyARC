@@ -169,6 +169,7 @@ internal class AmbientBots(
         "cast=${cast.visible.size} viewers=${viewers.size} deliveries=$deliveries errors=$errors " +
         "fullTabs=${viewers.values.count { it.fullTab }} dialogues=${settings.dialogues.size} " +
         "target=${cast.targetVisible} postConnectTabs=$postConnectTabs " +
+        "chat=${if (settings.chatEnabled) "on" else "off"} " +
         "names=${cast.visible.joinToString(",") { it.name }}"
 
     @Synchronized

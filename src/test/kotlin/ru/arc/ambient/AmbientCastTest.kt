@@ -19,6 +19,7 @@ class AmbientCastTest : FreeSpec({
             config.setBoolean("enabled", true)
             val settings = checkNotNull(AmbientSettings.read(config))
             settings.servers shouldBe setOf("spawn", "survival")
+            settings.chatEnabled shouldBe false
             settings.visible shouldBe (2..4)
             settings.visibleByHour.isEmpty() shouldBe true
             settings.characters.map { it.id }.distinct().size shouldBe 10
@@ -34,6 +35,23 @@ class AmbientCastTest : FreeSpec({
                 val chat = TextUtils.plain(bot.message("<red>привет"))
                 chat.matches(Regex("\uE514 [\uE5A1-\uE5A9] ${bot.name} <red>привет")) shouldBe true
             }
+        }
+    }
+
+    "without explicit chat opt-in the roster rotates for two days without a single message" {
+        withCatalog { config ->
+            config.setBoolean("enabled", true)
+            config.removeKey("chat-enabled")
+            val settings = checkNotNull(AmbientSettings.read(config))
+            settings.chatEnabled shouldBe false
+            val cast = AmbientCast(settings, Random(45))
+            val seen = mutableSetOf<AmbientBot>()
+            for (now in 0L..172800L step 5) {
+                cast.advance(now, emptySet()) shouldBe null
+                (cast.visible.size in settings.visible) shouldBe true
+                seen.addAll(cast.visible)
+            }
+            seen shouldBe settings.characters.toSet()
         }
     }
 
@@ -226,6 +244,7 @@ class AmbientCastTest : FreeSpec({
     "an accelerated day stays within limits, rotates profiles and gives the microphone to visible bots only" {
         withCatalog { config ->
             config.setBoolean("enabled", true)
+            config.setBoolean("chat-enabled", true)
             config.setInt("dialogue-percent", 0)
             val cast = AmbientCast(checkNotNull(AmbientSettings.read(config)), Random(23))
             var previous: AmbientBot? = null
@@ -263,6 +282,7 @@ class AmbientCastTest : FreeSpec({
     "six rotating names average one line per three minutes and only visible participants can answer" {
         withCatalog { config ->
             config.setBoolean("enabled", true)
+            config.setBoolean("chat-enabled", true)
             config.setInt("min-visible", 6)
             config.setInt("max-visible", 6)
             val settings = checkNotNull(AmbientSettings.read(config))
@@ -350,7 +370,7 @@ internal fun withCatalog(block: (Config) -> Unit) {
 
 internal fun testCharacter() = AmbientBot("TestKedr", "Крестьянин", listOf("раз", "два", "три"))
 internal fun testSettings(bot: AmbientBot) =
-    AmbientSettings(setOf("spawn", "survival"), 1..1, 2..2, 1..1, 20, listOf(bot))
+    AmbientSettings(setOf("spawn", "survival"), 1..1, 2..2, 1..1, 20, listOf(bot), chatEnabled = true)
 
 internal fun conversationSettings(): AmbientSettings {
     val a = testCharacter()

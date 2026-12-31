@@ -50,6 +50,12 @@ bounds allow a one-for-one swap when spare characters are available.
 The bundled `rotation-minutes` range is 6–13 minutes. The active server
 catalog can override the population, timing and dialogue settings.
 
+With `enabled: true`, the roster rotates and contributes to the displayed
+online count. Speech requires a separate `chat-enabled: true`. A missing or
+false switch keeps the cast silent. Applying `chat-enabled: false` with
+`/proxyarc reload` also discards pending dialogue replies. Check `chat=off`
+on the `ambientBots` line in `/proxyarc debug`. Player chat is independent.
+
 The optional `visible-by-hour-msk` map selects a target range by Moscow
 time (`Europe/Moscow`). Keys are two-digit starting hours from `'00'`
 through `'23'`. Start at midnight. Each pair stays in effect until the
@@ -78,7 +84,7 @@ take priority, including during a conversation. Chat timing is shared by the
 entire cast on each proxy. Any local player chat or recorded
 global chat in the preceding 90 seconds skips that turn.
 
-Each turn has a 25% chance of starting a dialogue. The 1–7 minute interval
+When speech is enabled, each turn has a 25% chance of starting a dialogue. The 1–7 minute interval
 between starts and the 10–20 second gaps within a dialogue average about
 one line every three minutes across the cast. The catalog contains 30
 two- or three-line scripts, written as `'nickname: text'`. The least

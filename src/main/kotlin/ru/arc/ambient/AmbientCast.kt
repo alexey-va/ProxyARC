@@ -57,6 +57,7 @@ internal data class AmbientSettings(
     val dialoguePercent: Int = 0,
     val dialogues: List<List<AmbientLine>> = emptyList(),
     val visibleByHour: List<IntRange> = emptyList(),
+    val chatEnabled: Boolean = false,
 ) {
     companion object {
         private val nickname = Regex("[A-Za-z0-9_]{3,16}")
@@ -129,6 +130,7 @@ internal data class AmbientSettings(
             return AmbientSettings(
                 servers, min..max, range("rotation-minutes", 1..1440), range("chat-minutes", 1..1440), quiet, characters,
                 percent, dialogues, hourly,
+                chatEnabled = config.booleanOrNull("chat-enabled") == true,
             )
         }
     }
@@ -220,8 +222,8 @@ internal class AmbientCast(
             }
             nextRotation = now + delaySeconds(settings.rotationMinutes)
         }
-        // The public roster rotates even on an empty proxy. Chat only starts with a viewer.
-        if (!hasAudience || active.isEmpty()) {
+        // Rotation and presence stay active even when the cast is silent.
+        if (!settings.chatEnabled || !hasAudience || active.isEmpty()) {
             nextChat = null
             reply = null
             return null
