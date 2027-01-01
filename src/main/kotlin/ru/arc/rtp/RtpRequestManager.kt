@@ -13,7 +13,6 @@ import org.slf4j.LoggerFactory
 import ru.arc.Utils
 import ru.arc.core.Tasks
 import ru.arc.velocity.Velocity
-import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -39,15 +38,19 @@ class RtpRequestManager(
             Velocity.sendMessageTo(player, Utils.mm("<white></white> <red>RTP временно отключён."))
             return
         }
-        val explicitWorld = rawWorld?.let(::normalize)
-        if (explicitWorld != null && explicitWorld !in config.allowedWorlds) {
-            Velocity.sendMessageTo(
-                player,
-                Utils.mm(
-                    "<white></white> <red>Неизвестный мир. Доступно: <white>${config.allowedWorlds.joinToString(", ")}",
-                ),
-            )
-            return
+        val explicitWorld = rawWorld?.let(RtpWorldNames::selector)
+        if (explicitWorld != null) {
+            val allowed = config.allowedWorlds
+            if (explicitWorld !in allowed) {
+                val reason =
+                    if (explicitWorld == RtpWorldNames.SURVIVAL_SELECTOR) {
+                        "Мир биомов временно недоступен."
+                    } else {
+                        "Неизвестный мир."
+                    }
+                Velocity.sendMessageTo(player, RtpWorldNames.choices(reason, allowed))
+                return
+            }
         }
         val target =
             server.getServer(config.targetServer).orElse(null)
@@ -96,7 +99,7 @@ class RtpRequestManager(
             .connect()
             .whenComplete { result, failure ->
                 if (failure != null) {
-                    fail(player, item, "не удалось подключиться к survival", failure)
+                    fail(player, item, "нет связи с сервером", failure)
                     return@whenComplete
                 }
                 if (
@@ -109,7 +112,8 @@ class RtpRequestManager(
                     fail(
                         player,
                         item,
-                        "переход на survival отклонён (${result?.status ?: "unknown"})",
+                        "переход отклонён",
+                        status = result?.status,
                     )
                     return@whenComplete
                 }
@@ -226,11 +230,13 @@ class RtpRequestManager(
         item: PendingRtp,
         reason: String,
         failure: Throwable? = null,
+        status: ConnectionRequestBuilder.Status? = null,
     ) {
         if (!pending.remove(player.uniqueId, item)) return
         Velocity.sendMessageTo(player, Utils.mm("<white></white> <red>Не удалось запустить RTP: <white>$reason"))
         if (failure == null) {
-            log.warn("Network RTP request {} failed for {}: {}", item.request.requestId, player.username, reason)
+            val detail = if (status == null) reason else "$reason ($status)"
+            log.warn("Network RTP request {} failed for {}: {}", item.request.requestId, player.username, detail)
         } else {
             log.warn("Network RTP request {} failed for {}: {}", item.request.requestId, player.username, reason, failure)
         }
@@ -243,8 +249,6 @@ class RtpRequestManager(
         player.currentServer
             .map { it.serverInfo.name.equals(targetServer, ignoreCase = true) }
             .orElse(false)
-
-    private fun normalize(value: String): String = value.trim().lowercase(Locale.ROOT)
 
     private data class PendingRtp(
         val request: NetworkRtpRequest,

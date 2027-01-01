@@ -19,10 +19,7 @@ class RtpCommand(
                 }
         val args = invocation.arguments()
         if (args.size > 1) {
-            Velocity.sendMessageTo(
-                player,
-                Utils.mm("<white></white> <yellow>Использование: <white>/rtp [${config.allowedWorlds.joinToString("|")}]"),
-            )
+            Velocity.sendMessageTo(player, RtpWorldNames.choices("Выберите доступный мир.", config.allowedWorlds))
             return
         }
         manager.request(player, args.firstOrNull())
@@ -32,7 +29,7 @@ class RtpCommand(
         val args = invocation.arguments()
         if (args.size > 1) return emptyList()
         val prefix = args.firstOrNull().orEmpty()
-        return config.allowedWorlds.filter { it.startsWith(prefix, ignoreCase = true) }
+        return config.allowedWorlds.map(RtpWorldNames::english).filter { it.startsWith(prefix, ignoreCase = true) }
     }
 
     override fun suggestAsync(invocation: SimpleCommand.Invocation): CompletableFuture<List<String>> =
