@@ -35,9 +35,9 @@ class RtpCommandTest : FreeSpec({
         command.execute(fixture.input("unknown"))
 
         fixture.messages.map { Utils.plain(it).lines().drop(1) } shouldBe
-            List(2) { listOf("  /ртп ваниль", "  /ртп биомы", "  /ртп добыча") }
+            List(2) { listOf("  /ртп ванила", "  /ртп биомы", "  /ртп добыча") }
         fixture.messages.forEach { message ->
-            message.commands() shouldBe listOf("/ртп ваниль", "/ртп биомы", "/ртп добыча")
+            message.commands() shouldBe listOf("/ртп ванила", "/ртп биомы", "/ртп добыча")
         }
         verify(exactly = 0) { fixture.proxy.getServer(any()) }
     }
@@ -48,8 +48,8 @@ class RtpCommandTest : FreeSpec({
         for (alias in listOf("biomes", "SURVIVAL")) {
             fixture.command.execute(fixture.input(alias))
             val message = fixture.messages.removeFirst()
-            Utils.plain(message) shouldBe " Мир биомов временно недоступен.\n  /ртп ваниль\n  /ртп добыча"
-            message.commands() shouldBe listOf("/ртп ваниль", "/ртп добыча")
+            Utils.plain(message) shouldBe " Мир биомов временно недоступен.\n  /ртп ванила\n  /ртп добыча"
+            message.commands() shouldBe listOf("/ртп ванила", "/ртп добыча")
         }
         fixture.manager.pendingCount() shouldBe 0
         verify(exactly = 0) { fixture.proxy.getServer(any()) }
@@ -69,9 +69,10 @@ class RtpCommandTest : FreeSpec({
 
         fixture.command.execute(fixture.input("BiOmEs"))
         fixture.command.execute(fixture.input("survival"))
+        fixture.command.execute(fixture.input("vanilla"))
         fixture.command.execute(fixture.input())
 
-        received.map { it.worldName } shouldBe listOf("survival", "survival", NetworkRtpRequest.CURRENT_WORLD)
+        received.map { it.worldName } shouldBe listOf("survival", "survival", "vanilla", NetworkRtpRequest.CURRENT_WORLD)
         received.all { it.targetServer == "survival" && it.mode == NetworkRtpMode.REGULAR } shouldBe true
     }
 

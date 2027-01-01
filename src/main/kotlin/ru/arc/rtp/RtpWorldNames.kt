@@ -19,7 +19,7 @@ internal object RtpWorldNames {
 
     fun english(selector: String): String = if (selector == SURVIVAL_SELECTOR) BIOMES_ARGUMENT else selector
 
-    private val russian = mapOf("vanilla" to "ваниль", "mining" to "добыча", SURVIVAL_SELECTOR to "биомы")
+    private val russian = mapOf("vanilla" to "ванила", "mining" to "добыча", SURVIVAL_SELECTOR to "биомы")
 
     fun choices(reason: String, allowedWorlds: List<String>): Component {
         val message = Component.text().append(Utils.mm("<white></white> <#FF9787>$reason"))
