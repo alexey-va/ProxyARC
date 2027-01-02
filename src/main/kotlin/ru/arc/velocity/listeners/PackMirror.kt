@@ -140,7 +140,7 @@ internal class PackMirrorCatalog(val base: String) {
 }
 
 internal class PackMirror private constructor(
-    private val catalog: PackMirrorCatalog,
+    val catalog: PackMirrorCatalog,
     private val hook: VelocityPackMirrorHook,
     private val log: Logger,
 ) : AutoCloseable {

@@ -7,6 +7,7 @@ import com.velocitypowered.api.event.player.PlayerResourcePackStatusEvent.Status
 import com.velocitypowered.api.event.player.ServerPostConnectEvent
 import com.velocitypowered.api.network.ProtocolVersion
 import com.velocitypowered.api.proxy.Player
+import com.velocitypowered.api.proxy.ProxyServer
 import com.velocitypowered.api.proxy.ServerConnection
 import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier
 import com.velocitypowered.api.proxy.player.ResourcePackInfo
@@ -48,6 +49,7 @@ class RequiredResourcePackListenerTest : FreeSpec({
                 - version: '777'
                   uuid: $NATIVE
                   url: $NATIVE_URL
+                  hash: '$LOBBY_HASH'
                 - version: '776'
                   uuid: $PACK_26_2
                   url: https://example.org/26.2.zip
@@ -63,6 +65,85 @@ class RequiredResourcePackListenerTest : FreeSpec({
         """.trimIndent())
     }
     afterSpec { root.toFile().deleteRecursively() }
+
+    "only a matching successful offer exits limbo, with full grace after a slow backend join" {
+        val test = PackTest(root)
+        val player = test.player()
+        val pack = test.lobby(player)
+        test.status(player, Status.ACCEPTED, info = pack)
+        repeat(4) { test.advance(10_000) }
+        test.advance(8_000)
+        test.pulses shouldBe 4
+        test.status(player, Status.DOWNLOADED, info = pack)
+        test.status(player, Status.SUCCESSFUL, info = null)
+        test.status(player, Status.SUCCESSFUL, id = UUID.randomUUID(), info = pack)
+        val unrelated = offer(NATIVE)
+        every { unrelated.hash } returns ByteArray(20)
+        test.status(player, Status.SUCCESSFUL, info = unrelated)
+        test.entries shouldBe 0
+        test.listener.admitted(player) shouldBe false
+        test.status(player, Status.SUCCESSFUL, info = pack)
+        test.status(player, Status.SUCCESSFUL, info = pack)
+        test.listener.abortLobby(player)
+        test.entries shouldBe 1
+        test.listener.admitted(player) shouldBe true
+        test.advance(12_000)
+        test.pulses shouldBe 4
+        test.scheduler.pendingCount() shouldBe 0
+        val spawn = GuardBackend(player)
+        test.connect(player)
+        test.advance(4_000)
+        spawn.query(test)
+        spawn.application() shouldBe (60 to false)
+        test.advance(1_000)
+        spawn.query(test)
+        spawn.application() shouldBe (40 to false)
+        test.advance(3_000)
+        val parkour = GuardBackend(player)
+        test.transfer(player)
+        parkour.query(test)
+        parkour.application() shouldBe (0 to false)
+        parkour.move(test)
+        parkour.query(test)
+        parkour.statuses().last() shouldBe 3
+        verify(exactly = 1) { player.sendResourcePackOffer(any()) }
+        test.kicks.size shouldBe 0
+    }
+
+    "decline, load failure, timeout, lost lobby and shutdown never continue the login queue" {
+        for (reason in listOf("decline", "failure", "timeout", "lost", "shutdown")) {
+            val test = PackTest(root)
+            val player = test.player()
+            val pack = test.lobby(player)
+            when (reason) {
+                "decline" -> test.status(player, Status.DECLINED, info = pack)
+                "failure" -> test.status(player, Status.FAILED_DOWNLOAD, info = pack)
+                "timeout" -> test.advance(60_001)
+                "lost" -> test.listener.abortLobby(player)
+                "shutdown" -> test.listener.close()
+            }
+            test.status(player, Status.SUCCESSFUL, info = pack)
+            test.entries shouldBe 0
+            test.listener.admitted(player) shouldBe false
+            test.kicks.size shouldBe 1
+            test.scheduler.pendingCount() shouldBe 0
+        }
+    }
+
+    "a reconnect with the same UUID must complete its own lobby" {
+        val test = PackTest(root)
+        val first = test.player()
+        val original = test.lobby(first)
+        val next = test.player(id = first.uniqueId)
+        val second = test.lobby(next)
+        test.listener.onDisconnect(DisconnectEvent(first, DisconnectEvent.LoginStatus.CANCELLED_BY_USER_BEFORE_COMPLETE))
+        test.status(first, Status.SUCCESSFUL, info = original)
+        test.entries shouldBe 0
+        test.listener.admitted(next) shouldBe false
+        test.status(next, Status.SUCCESSFUL, info = second)
+        test.entries shouldBe 1
+        test.listener.admitted(next) shouldBe true
+    }
 
     "guard reports the loading and applied transitions only to the backend that subscribed" {
         val test = PackTest(root)
@@ -538,10 +619,31 @@ private class GuardBackend(val player: Player) {
     }
 }
 
+private const val LOBBY_HASH = "18cbdc3a4758453a1782152d7b57460a3c6bfe04"
+
 private class PackTest(root: Path, val scheduler: TestTaskScheduler = TestTaskScheduler()) {
     private var now = 0L
     val listener = RequiredResourcePackListener(root.resolve("proxyarc"), scheduler, mockk<Logger>(relaxed = true)) { now }
     val kicks = mutableListOf<Component>()
+    var entries = 0
+    var pulses = 0
+
+    fun lobby(player: Player): ResourcePackInfo {
+        val server = mockk<ProxyServer>()
+        val builder = mockk<ResourcePackInfo.Builder>()
+        val info = offer(NATIVE)
+        val bytes = java.util.HexFormat.of().parseHex(LOBBY_HASH)
+        every { info.hash } returns bytes
+        every { player.currentServer } returns Optional.empty()
+        every { server.createResourcePackBuilder("$NATIVE_URL#hash=$LOBBY_HASH") } returns builder
+        every { builder.setId(NATIVE) } returns builder
+        every { builder.setHash(match { it.contentEquals(bytes) }) } returns builder
+        every { builder.build() } returns info
+        every { player.sendResourcePackOffer(info) } just Runs
+        listener.offerInLobby(player, server, { pulses++ }) { entries++ }
+        verify(exactly = 1) { player.sendResourcePackOffer(info) }
+        return info
+    }
 
     fun player(protocol: Int = 777, id: UUID = UUID.randomUUID()): Player {
         val version = mockk<ProtocolVersion> { every { this@mockk.protocol } returns protocol }

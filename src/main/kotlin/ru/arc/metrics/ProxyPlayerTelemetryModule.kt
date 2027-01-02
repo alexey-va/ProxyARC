@@ -20,6 +20,11 @@ object ProxyPlayerTelemetryModule : PluginModule {
     @Volatile private var store: PlayerTelemetryStore? = null
     @Volatile private var listener: ProxyPlayerTelemetryListener? = null
 
+    // The authenticated player is still in the login queue. PostLogin will reuse this visit.
+    internal fun packLobby(player: com.velocitypowered.api.proxy.Player) {
+        listener?.attach(player, resumed = false)
+    }
+
     @Synchronized override fun init() {
         val epoch = generation.incrementAndGet()
         val config = ProxyConfigs.module("player-telemetry.yml")

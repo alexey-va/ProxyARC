@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "ru.arc"
-version = "1.0.62"
+version = "1.0.63"
 description = "ProxyARC Velocity plugin"
 
 val arcCoreVersion = "2.7.101"
@@ -21,6 +21,9 @@ kotlin { jvmToolchain(25) }
 
 repositories {
     mavenLocal()
+    maven("https://maven.elytrium.net/repo/") {
+        content { includeGroup("net.elytrium.limboapi") }
+    }
     maven("https://repo.rus-crafting.ru/grocermc/") {
         content { includeGroup("ru.ruscrafting.arc") }
     }
@@ -50,6 +53,9 @@ dependencies {
     compileOnly(velocityApi)
     testImplementation(velocityApi)
     kapt(velocityApi)
+    val limboApi = "net.elytrium.limboapi:api:1.1.27"
+    compileOnly(limboApi) { isTransitive = false }
+    testImplementation(limboApi) { isTransitive = false }
     compileOnly("net.luckperms:api:5.4")
     testImplementation("net.luckperms:api:5.4")
     compileOnly("net.skinsrestorer:skinsrestorer-api:15.12.6")

@@ -28,6 +28,7 @@ import ru.arc.velocity.listeners.CommandVisibilityListener
 import ru.arc.velocity.listeners.ConnectionDiagnosticsListener
 import ru.arc.velocity.listeners.JoinListener
 import ru.arc.velocity.listeners.PACK_GUARD_CHANNEL
+import ru.arc.velocity.listeners.PackLimboGate
 import ru.arc.velocity.listeners.PackMirror
 import ru.arc.velocity.listeners.RequiredResourcePackListener
 import ru.arc.velocity.listeners.RestartKickListener
@@ -45,6 +46,7 @@ object ListenersModule : PluginModule {
     @Volatile private var mirror: PackMirror? = null
     fun mirrorReady() = mirror?.ready()
     private var requiredPack: RequiredResourcePackListener? = null
+    private var packLobby: AutoCloseable? = null
     private var seatNameTags: AutoCloseable? = null
     private var tabOnline: AutoCloseable? = null
     private val registeredListeners = mutableListOf<Any>()
@@ -95,6 +97,10 @@ object ListenersModule : PluginModule {
         server.channelRegistrar.register(PACK_GUARD_CHANNEL)
         register(packs)
         mirror = PackMirror.start(server, plugin, packs, Tasks.scheduler, Velocity.requireLogger())
+        packs.catalog = mirror?.catalog
+        if (server.pluginManager.isLoaded("limboapi") && server.pluginManager.isLoaded("velocityresourcepacks")) {
+            packLobby = PackLimboGate.install(server, plugin, packs, Velocity.requireLogger())
+        }
         register(ChatListener(firstJoinData))
         register(AmbientBotsModule)
         register(AmbientPing(AmbientBotsModule::listed))
@@ -129,6 +135,8 @@ object ListenersModule : PluginModule {
         mirror = null
         requiredPack?.close()
         requiredPack = null
+        packLobby?.close()
+        packLobby = null
         server?.channelRegistrar?.unregister(PACK_GUARD_CHANNEL)
         server?.channelRegistrar?.unregister(ProxyIgnores.channel)
         ProxyIgnores.close()

@@ -120,6 +120,88 @@ class VelocityPackMirrorHookTest : FreeSpec({
         }
     }
 
+    "limbo cancels only the global root, including before player registration, and releases its subscription" {
+        val global = packTree()
+        val fixture = MirrorServer(TestRegistry(TestPackManager(listOf(global))))
+        val source = fixture.source()
+        source.install() shouldBe true
+        source.install() shouldBe true
+        val event = ResourcePackSendEvent(UUID.randomUUID(), global)
+        fixture.fire(event)
+        event.isCancelled shouldBe true
+        (event.pack === global) shouldBe true
+        for (pack in listOf(null, packTree("another"), global.variants.first())) {
+            val other = ResourcePackSendEvent(fixture.id, pack)
+            fixture.fire(other)
+            other.isCancelled shouldBe false
+        }
+        source.close()
+        source.close()
+        verify(exactly = 1) { fixture.events.register(fixture.owner, any<Class<Any>>(), any<Short>(), any<EventHandler<Any>>()) }
+        verify(exactly = 1) { fixture.events.unregister(fixture.owner, fixture.listener.captured) }
+        val late = ResourcePackSendEvent(fixture.id, global)
+        fixture.fire(late)
+        late.isCancelled shouldBe false
+        source.hash(UNIVERSAL, checkNotNull(global.variants.first().url)) shouldBe null
+    }
+
+    "limbo reads a live global hash by UUID and URL, keeping the query and ignoring the hash fragment" {
+        val root = packTree()
+        val provider = TestRegistry(TestPackManager(listOf(packTree("other"), root)))
+        val source = MirrorServer(provider).source()
+        val child = root.variants[1]
+        val id = checkNotNull(child.uuid)
+        val address = checkNotNull(child.url)
+        source.install() shouldBe true
+        source.hash(id, "$address#hash=stale") shouldBe SHA1
+        source.hash(UNIVERSAL, address) shouldBe null
+        source.hash(id, "$address?revision=1") shouldBe null
+        source.hash(UNIVERSAL, checkNotNull(root.variants.first().url)) shouldBe SHA1
+        child.hash = "ff".repeat(20)
+        source.hash(id, address) shouldBe child.hash
+        provider.packManager = TestPackManager(listOf(packTree()))
+        source.hash(id, address) shouldBe null
+        provider.packManager = null
+        source.hash(id, address) shouldBe null
+        source.close()
+    }
+
+    "limbo never uses malformed or conflicting hashes from matching fallback variants" {
+        val root = packTree()
+        val duplicate = root.variants.last()
+        val address = checkNotNull(duplicate.url)
+        val source = MirrorServer(TestRegistry(TestPackManager(listOf(root)))).source()
+        source.install() shouldBe true
+        for (digest in listOf(null, "", "0".repeat(39), "0".repeat(41), "g".repeat(40), "ff".repeat(20))) {
+            duplicate.hash = digest
+            source.hash(UNIVERSAL, address) shouldBe null
+        }
+        duplicate.hash = SHA1
+        source.hash(UNIVERSAL, address) shouldBe SHA1
+        source.close()
+    }
+
+    "limbo leaves VRP in charge if its registry is absent, incompatible, or still initializing" {
+        val registry = TestRegistry(null)
+        val hashing = packTree().apply { variants.forEach { it.hash = "" } }
+        for (provider in listOf(
+            null, TestProvider, registry, TestRegistry(TestPackManager(listOf(packTree("other")))),
+            TestRegistry(TestPackManager(listOf(hashing))),
+        )) {
+            val fixture = MirrorServer(provider)
+            val source = fixture.source()
+            source.install() shouldBe false
+            source.close()
+            verify(exactly = 0) { fixture.events.register(any(), any<Class<Any>>(), any<Short>(), any<EventHandler<Any>>()) }
+        }
+        val fixture = MirrorServer(registry)
+        val source = fixture.source()
+        source.install() shouldBe false
+        registry.packManager = TestPackManager(listOf(packTree()))
+        source.install() shouldBe true
+        source.close()
+    }
+
     System.getenv("PROXYARC_TEST_VRP_JAR")?.let { jar ->
         "routes an offer with the isolated VelocityResourcepacks JAR and no shared vendor classes" {
             val loader = object : URLClassLoader(arrayOf(Path.of(jar).toUri().toURL()), MirrorServer::class.java.classLoader) {
@@ -156,6 +238,18 @@ class VelocityPackMirrorHookTest : FreeSpec({
                 packType.getMethod("getUuid").invoke(child) shouldBe UNIVERSAL
                 packType.getMethod("getHash").invoke(child) shouldBe SHA1
                 hook.close()
+
+                val vrp = loader.loadClass("de.themoep.resourcepacksplugin.velocity.VelocityResourcepacks")
+                vrp.getMethod("getPackManager").returnType.getMethod("getPacks").returnType shouldBe List::class.java
+                val manager = TestPackManager(listOf(root))
+                val registry = Proxy.newProxyInstance(loader, arrayOf(TestPackProvider::class.java)) { _, _, _ -> manager }
+                val bridge = MirrorServer(registry)
+                val source = bridge.source()
+                source.install() shouldBe true
+                source.hash(UNIVERSAL, "https://origin.example/test.zip#version") shouldBe SHA1
+                bridge.fire(event)
+                eventType.getMethod("isCancelled").invoke(event) shouldBe true
+                source.close()
             }
         }
     }
@@ -175,6 +269,15 @@ private fun packTree(name: String = "global"): TestPack {
     }
     return root
 }
+
+// The isolated vendor loader deliberately never delegates de.themoep.* to the test fixtures.
+internal class TestPackManager(val packs: List<*>)
+
+internal interface TestPackProvider {
+    val packManager: TestPackManager?
+}
+
+internal class TestRegistry(override var packManager: TestPackManager?) : TestPackProvider
 
 private object TestProvider
 
@@ -205,5 +308,6 @@ private class MirrorServer(provider: Any? = TestProvider, label: String = "vendo
     }
 
     fun hook(route: (Player, UUID, String, String) -> String?) = VelocityPackMirrorHook(server, owner, log, route)
+    fun source() = LimboPackSource(server, owner, log)
     fun fire(event: Any) = listener.captured.execute(event)
 }

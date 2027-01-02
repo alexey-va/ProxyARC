@@ -9,6 +9,7 @@ import com.velocitypowered.api.event.player.PlayerResourcePackStatusEvent.Status
 import com.velocitypowered.api.event.player.ServerPostConnectEvent
 import com.velocitypowered.api.network.ProtocolVersion
 import com.velocitypowered.api.proxy.Player
+import com.velocitypowered.api.proxy.ProxyServer
 import com.velocitypowered.api.proxy.ServerConnection
 import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier
 import com.velocitypowered.api.proxy.player.ResourcePackInfo
@@ -28,8 +29,8 @@ import java.util.UUID
 internal val PACK_GUARD_CHANNEL = MinecraftChannelIdentifier.from("arc:pack_guard")
 
 /**
- * VelocityResourcepacks owns offers. Its global variants are ordered by minimum client protocol.
- * Snapshot only stable identities at startup: generatehashes may change hashes during a session.
+ * The global variants are ordered by minimum protocol. With LimboAPI the proxy issues the offer
+ * itself before the first server connection. VRP still owns the live catalogue and generatehashes.
  */
 internal class RequiredResourcePackListener(
     dataFolder: Path,
@@ -42,7 +43,7 @@ internal class RequiredResourcePackListener(
             info.hash?.let { HexFormat.of().formatHex(it) == sha1 } == true
     }
 
-    private data class Variant(val protocol: Int, val id: UUID, val url: String) {
+    private data class Variant(val protocol: Int, val id: UUID, val url: String, val hash: String?) {
         fun matches(event: PlayerResourcePackStatusEvent, mirror: MirrorOffer?): Boolean {
             // Velocity also fires events for unsolicited responses, with no associated offer.
             val info = event.packInfo ?: return false
@@ -59,15 +60,29 @@ internal class RequiredResourcePackListener(
         val phase: Phase,
         val deadline: Long,
         val applied: ResourcePackInfo? = null,
-        val appliedAt: Long = 0L,
+        var appliedAt: Long = 0L,
     ) {
+        var lobby: Lobby? = null
+        var awaitingArrival = false
         var timer: ScheduledTask? = null
         var mirror: MirrorOffer? = null
         var retried = false
         var guard: Subscription? = null
         var guarded = false
         var moved = false
+
+        fun stop() {
+            timer?.cancel()
+            lobby?.heartbeat?.cancel()
+        }
     }
+
+    private class Lobby(val hash: String, val ready: () -> Unit) {
+        var heartbeat: ScheduledTask? = null
+    }
+    private var source: LimboPackSource? = null
+    internal var catalog: PackMirrorCatalog? = null
+    fun useSource(value: LimboPackSource) { source = value }
 
     private val variants = try {
         val path = dataFolder.resolveSibling("velocityresourcepacks").resolve("config.yml")
@@ -78,6 +93,7 @@ internal class RequiredResourcePackListener(
                 minimumProtocol(entry["version"]?.toString()),
                 UUID.fromString(entry.getValue("uuid").toString()),
                 entry.getValue("url").toString().substringBefore('#').also { require(it.isNotBlank()) },
+                entry["hash"]?.toString()?.lowercase(),
             )
         }.also { routes ->
             require(routes.lastOrNull()?.protocol == 0 && routes.zipWithNext().all { (a, b) -> a.protocol > b.protocol })
@@ -90,6 +106,51 @@ internal class RequiredResourcePackListener(
     // Two simultaneous connections can share a UUID. A backend switch keeps the same Player.
     private val visits = IdentityHashMap<Player, Visit>()
     private var closed = false
+
+    @Synchronized
+    fun offerInLobby(player: Player, server: ProxyServer, pulse: () -> Unit, ready: () -> Unit) {
+        if (!player.isActive) return
+        if (closed) return player.disconnect(UNAVAILABLE)
+        if (visits.containsKey(player)) return
+        val pack = variants.firstOrNull { player.protocolVersion.protocol >= it.protocol }
+            ?: return player.disconnect(UNAVAILABLE)
+        // Never silently revert to a stale on-disk hash during a live VRP hash refresh.
+        val registry = source
+        val sha1 = if (registry != null) registry.hash(pack.id, pack.url) else pack.hash
+        if (sha1 == null || !SHA1.matches(sha1)) {
+            log.warn("Classic pack has no verified hash for protocol={}", player.protocolVersion.protocol)
+            return player.disconnect(UNAVAILABLE)
+        }
+        track(player, pack, Phase.OFFERED)
+        val visit = visits.getValue(player)
+        val lobby = Lobby(sha1, ready)
+        visit.lobby = lobby
+        try {
+            // LimboAPI sends its keepalive at half of its read timeout (95 s). A quiet vanilla
+            // client would time out at 30 s. Refresh only the room clock while this offer is live.
+            lobby.heartbeat = scheduler.runTimer(200, 200) {
+                synchronized(this) {
+                    if (visits[player]?.lobby === lobby && player.isActive) pulse()
+                }
+            }
+            val url = catalog?.let { mirrorOffer(player, pack.id, pack.url, sha1, it) } ?: pack.url
+            val info = server.createResourcePackBuilder(url + "#hash=" + sha1)
+                .setId(pack.id).setHash(HexFormat.of().parseHex(sha1)).build()
+            player.sendResourcePackOffer(info)
+        } catch (failure: Exception) {
+            log.warn("Cannot offer Classic pack in limbo ({})", failure.javaClass.simpleName)
+            reject(player, FAILED, "offer_failed")
+        }
+    }
+
+    @Synchronized
+    fun admitted(player: Player): Boolean = !closed && visits[player]?.phase == Phase.APPLIED
+
+    @Synchronized
+    fun abortLobby(player: Player) {
+        // Limbo also releases the handler on the normal transition to the first backend.
+        if (visits[player]?.lobby != null) reject(player, FAILED, "lobby_closed")
+    }
 
     @Subscribe(order = PostOrder.FIRST, async = false)
     @Synchronized
@@ -145,6 +206,11 @@ internal class RequiredResourcePackListener(
             visit.guard = null
             return
         }
+        // Chunk loading and backend login can exceed three seconds. Spend no grace in transit.
+        if (visit.awaitingArrival) {
+            visit.appliedAt = now
+            visit.awaitingArrival = false
+        }
         val remaining = (GRACE_MILLIS - (now - visit.appliedAt)).coerceIn(0L, GRACE_MILLIS)
         val status = when {
             visit.phase != Phase.APPLIED -> PENDING
@@ -185,6 +251,8 @@ internal class RequiredResourcePackListener(
         val player = event.player
         val visit = visits[player] ?: return
         if (!visit.pack.matches(event, visit.mirror)) return
+        val lobby = visit.lobby
+        if (lobby != null && event.packInfo?.hash?.let { HexFormat.of().formatHex(it) } != lobby.hash) return
         if (visit.phase != Phase.APPLIED && elapsedMillis() >= visit.deadline) {
             reject(player, TIMED_OUT, "timeout")
             return
@@ -196,7 +264,7 @@ internal class RequiredResourcePackListener(
             }
             Status.SUCCESSFUL -> {
                 if (visit.applied === event.packInfo) return
-                visit.timer?.cancel()
+                visit.stop()
                 if (visit.mirror?.matches(checkNotNull(event.packInfo)) == true) {
                     log.info("Classic pack applied route=mirror protocol={}", player.protocolVersion.protocol)
                 }
@@ -205,9 +273,17 @@ internal class RequiredResourcePackListener(
                     it.retried = visit.retried
                     it.guard = visit.guard
                     it.guarded = visit.phase != Phase.APPLIED && visit.guarded
+                    it.awaitingArrival = lobby != null
                 }
                 visits[player] = applied
                 sendGuardStatus(player, applied, applied.appliedAt)
+                if (lobby != null && player.isActive) {
+                    try {
+                        lobby.ready()
+                    } catch (failure: RuntimeException) {
+                        reject(player, FAILED, "lobby_exit_failed")
+                    }
+                }
             }
             Status.FAILED_DOWNLOAD -> {
                 val mirror = visit.mirror
@@ -248,6 +324,7 @@ internal class RequiredResourcePackListener(
         val visit = Visit(pack, phase, elapsedMillis() + seconds * 1_000L)
         visits.put(player, visit)?.let { previous ->
             previous.timer?.cancel()
+            visit.lobby = previous.lobby
             visit.mirror = previous.mirror
             visit.retried = previous.retried
             visit.guard = previous.guard
@@ -263,7 +340,7 @@ internal class RequiredResourcePackListener(
 
     private fun reject(player: Player, message: Component, reason: String) {
         val visit = visits.remove(player) ?: return
-        visit.timer?.cancel()
+        visit.stop()
         if (!player.isActive) return
         log.info("Required resource pack rejected status={} phase={} protocol={}", reason, visit.phase, player.protocolVersion.protocol)
         player.disconnect(message)
@@ -272,14 +349,16 @@ internal class RequiredResourcePackListener(
     @Subscribe(order = PostOrder.FIRST, async = false)
     @Synchronized
     fun onDisconnect(event: DisconnectEvent) {
-        visits.remove(event.player)?.timer?.cancel()
+        visits.remove(event.player)?.stop()
     }
 
     @Synchronized
     override fun close() {
         closed = true
-        visits.values.forEach { it.timer?.cancel() }
+        val waiting = visits.filterValues { it.lobby != null }.keys.toList()
+        visits.values.forEach { it.stop() }
         visits.clear()
+        waiting.filter { it.isActive }.forEach { it.disconnect(UNAVAILABLE) }
     }
 
     private companion object {
@@ -290,6 +369,7 @@ internal class RequiredResourcePackListener(
         const val ALREADY_APPLIED: Byte = 3
         const val MOVED: Byte = 4
         const val GRACE_MILLIS = 3_000L
+        val SHA1 = Regex("[0-9a-f]{40}")
 
         // generatehashes rewrites numeric protocols as release names and omits the fallback's version.
         // The build's Velocity API predates the releases supported by the production proxy.
