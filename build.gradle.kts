@@ -21,11 +21,11 @@ kotlin { jvmToolchain(25) }
 
 repositories {
     mavenLocal()
-    maven("https://maven.elytrium.net/repo/") {
-        content { includeGroup("net.elytrium.limboapi") }
-    }
     maven("https://repo.rus-crafting.ru/grocermc/") {
-        content { includeGroup("ru.ruscrafting.arc") }
+        content {
+            includeGroup("ru.ruscrafting.arc")
+            includeModule("ru.ruscrafting.thirdparty", "limboapi-api")
+        }
     }
     maven("https://repo.codemc.org/repository/maven-public/") {
         content { includeGroup("net.skinsrestorer") }
@@ -53,7 +53,8 @@ dependencies {
     compileOnly(velocityApi)
     testImplementation(velocityApi)
     kapt(velocityApi)
-    val limboApi = "net.elytrium.limboapi:api:1.1.27"
+    // Byte-identical mirror of net.elytrium.limboapi:api. Velocity provides the runtime.
+    val limboApi = "ru.ruscrafting.thirdparty:limboapi-api:1.1.27"
     compileOnly(limboApi) { isTransitive = false }
     testImplementation(limboApi) { isTransitive = false }
     compileOnly("net.luckperms:api:5.4")
