@@ -1,12 +1,14 @@
 package ru.arc.velocity.listeners
 
 import com.velocitypowered.api.event.connection.DisconnectEvent
+import com.velocitypowered.api.event.connection.PluginMessageEvent
 import com.velocitypowered.api.event.player.PlayerResourcePackStatusEvent
 import com.velocitypowered.api.event.player.PlayerResourcePackStatusEvent.Status
 import com.velocitypowered.api.event.player.ServerPostConnectEvent
 import com.velocitypowered.api.network.ProtocolVersion
 import com.velocitypowered.api.proxy.Player
 import com.velocitypowered.api.proxy.ServerConnection
+import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier
 import com.velocitypowered.api.proxy.player.ResourcePackInfo
 import com.velocitypowered.api.proxy.player.ResourcePackInfo.Origin
 import io.kotest.core.spec.style.FreeSpec
@@ -21,6 +23,7 @@ import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
 import org.slf4j.Logger
 import ru.arc.core.TestTaskScheduler
+import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Optional
@@ -60,6 +63,175 @@ class RequiredResourcePackListenerTest : FreeSpec({
         """.trimIndent())
     }
     afterSpec { root.toFile().deleteRecursively() }
+
+    "guard reports the loading and applied transitions only to the backend that subscribed" {
+        val test = PackTest(root)
+        val player = test.player()
+        val spawn = GuardBackend(player)
+        // A request can beat the first post-connect event. It must not be queued for a later visit.
+        spawn.query(test)
+        test.connect(player)
+        spawn.replies.size shouldBe 0
+        spawn.query(test)
+        val first = offer(NATIVE)
+        test.status(player, Status.ACCEPTED, info = first)
+        test.status(player, Status.DOWNLOADED, info = first)
+        test.advance(10_000)
+        test.status(player, Status.SUCCESSFUL, info = first)
+        test.status(player, Status.SUCCESSFUL, info = first)
+        test.status(player, Status.DOWNLOADED, info = first)
+        spawn.statuses() shouldBe listOf(1, 1, 2)
+        spawn.application() shouldBe (60 to false)
+
+        spawn.move(test)
+        test.advance(3_000)
+        spawn.query(test)
+        spawn.statuses().last() shouldBe 3
+        val survival = GuardBackend(player)
+        test.transfer(player)
+        survival.query(test)
+        survival.statuses() shouldBe listOf(3)
+        val reload = offer(NATIVE)
+        test.status(player, Status.ACCEPTED, info = reload)
+        test.status(player, Status.SUCCESSFUL, info = reload)
+        survival.statuses() shouldBe listOf(3, 1, 2)
+        survival.application() shouldBe (60 to false)
+        spawn.statuses() shouldBe listOf(1, 1, 2, 3)
+    }
+
+    "transfer keeps the original grace deadline and waits for movement even after 3000 ms" {
+        val test = PackTest(root)
+        val player = test.player()
+        test.connect(player)
+        test.status(player, Status.SUCCESSFUL)
+        test.advance(2_999)
+        val recent = GuardBackend(player)
+        recent.query(test)
+        recent.statuses() shouldBe listOf(2)
+        recent.application() shouldBe (1 to false)
+        test.advance(1)
+        val next = GuardBackend(player)
+        test.transfer(player)
+        next.query(test)
+        next.statuses() shouldBe listOf(2)
+        next.application() shouldBe (0 to false)
+        test.advance(90_000)
+        next.query(test)
+        next.application() shouldBe (0 to false)
+        next.move(test)
+        next.statuses() shouldBe listOf(2, 2)
+        next.query(test)
+        next.statuses().last() shouldBe 3
+    }
+
+    "movement survives a transfer and remaining ticks round up without restarting the grace window" {
+        val test = PackTest(root)
+        val player = test.player()
+        val spawn = GuardBackend(player)
+        test.connect(player)
+        spawn.query(test)
+        test.status(player, Status.SUCCESSFUL)
+        spawn.move(test)
+        test.advance(49)
+        spawn.query(test)
+        spawn.application() shouldBe (60 to true)
+        test.advance(1)
+        val next = GuardBackend(player)
+        test.transfer(player)
+        next.query(test)
+        next.application() shouldBe (59 to true)
+        test.advance(2_949)
+        next.query(test)
+        next.application() shouldBe (1 to true)
+        test.advance(1)
+        next.query(test)
+        next.statuses() shouldBe listOf(2, 2, 3)
+    }
+
+    "a first query after three seconds on a connection from an older backend needs no new movement" {
+        val test = PackTest(root)
+        val player = test.player()
+        test.connect(player)
+        test.status(player, Status.SUCCESSFUL)
+        test.advance(3_000)
+        val next = GuardBackend(player)
+        test.transfer(player)
+        next.query(test)
+        next.query(test)
+        next.statuses() shouldBe listOf(3, 3)
+    }
+
+    "only motion from the subscribed backend and current nonce after success counts" {
+        val test = PackTest(root)
+        val player = test.player()
+        val spawn = GuardBackend(player)
+        test.connect(player)
+        spawn.query(test)
+        spawn.move(test)
+        val next = GuardBackend(player)
+        test.transfer(player)
+        test.status(player, Status.SUCCESSFUL)
+        next.move(test)
+        next.query(test)
+        spawn.move(test)
+        next.move(test, spawn.nonce)
+        val forged = PluginMessageEvent(player, next.connection, PACK_GUARD_CHANNEL, frame(4, next.nonce))
+        test.listener.onPluginMessage(forged)
+        forged.result.isAllowed shouldBe false
+        next.statuses() shouldBe listOf(2)
+        test.advance(3_000)
+        next.query(test)
+        next.application() shouldBe (0 to false)
+        next.move(test)
+        next.query(test)
+        next.statuses() shouldBe listOf(2, 2, 3)
+    }
+
+    "guard consumes client frames and rejects stale connections, mismatched targets and invalid requests" {
+        val test = PackTest(root)
+        val player = test.player()
+        val other = test.player(id = player.uniqueId)
+        val old = GuardBackend(player)
+        test.connect(player)
+        test.connect(other)
+        old.query(test)
+        val current = GuardBackend(player)
+        val forged = PluginMessageEvent(player, current.connection, PACK_GUARD_CHANNEL, frame(2, current.nonce))
+        test.listener.onPluginMessage(forged)
+        forged.result.isAllowed shouldBe false
+        old.query(test).result.isAllowed shouldBe false
+        current.query(test, target = other).result.isAllowed shouldBe false
+        current.query(test, bytes = ByteArray(16)).result.isAllowed shouldBe false
+        current.query(test, bytes = ByteArray(18)).result.isAllowed shouldBe false
+        current.query(test, bytes = frame(3, current.nonce)).result.isAllowed shouldBe false
+        test.status(player, Status.ACCEPTED)
+        old.statuses() shouldBe listOf(1)
+        current.replies.size shouldBe 0
+        current.query(test)
+        test.listener.onDisconnect(DisconnectEvent(player, DisconnectEvent.LoginStatus.SUCCESSFUL_LOGIN))
+        current.query(test)
+        test.status(player, Status.SUCCESSFUL)
+        current.statuses() shouldBe listOf(1)
+    }
+
+    "switching while applying keeps the timer and sends completion only to the new nonce" {
+        val test = PackTest(root)
+        val player = test.player()
+        val spawn = GuardBackend(player)
+        test.connect(player)
+        spawn.query(test)
+        test.status(player, Status.DOWNLOADED)
+        val next = GuardBackend(player)
+        test.transfer(player)
+        next.query(test)
+        spawn.query(test)
+        test.advance(179_999)
+        test.status(player, Status.SUCCESSFUL)
+        test.advance(1)
+        test.kicks.size shouldBe 0
+        spawn.statuses() shouldBe listOf(1, 1)
+        next.statuses() shouldBe listOf(1, 2)
+    }
 
     "no timeout in Limbo, one minute from the first backend even when switching servers" {
         val test = PackTest(root)
@@ -329,6 +501,41 @@ private fun offer(
     every { id } returns pack
     every { originalOrigin } returns origin
     every { this@mockk.url } returns "$url#hash=18cbdc3a4758453a1782152d7b57460a3c6bfe04"
+}
+
+private fun frame(status: Byte, nonce: UUID): ByteArray = ByteBuffer.allocate(17)
+    .put(status).putLong(nonce.mostSignificantBits).putLong(nonce.leastSignificantBits).array()
+
+private class GuardBackend(val player: Player) {
+    val nonce = UUID.randomUUID()
+    val replies = mutableListOf<ByteArray>()
+    val connection = mockk<ServerConnection>()
+    private val channel = MinecraftChannelIdentifier.from("arc:pack_guard")
+
+    init {
+        every { player.currentServer } returns Optional.of(connection)
+        every { connection.player } returns player
+        every { connection.sendPluginMessage(channel, any<ByteArray>()) } answers { replies.add(secondArg()) }
+    }
+
+    fun query(test: PackTest, bytes: ByteArray = frame(0, nonce), target: Player = player) =
+        PluginMessageEvent(connection, target, channel, bytes).also(test.listener::onPluginMessage)
+
+    fun move(test: PackTest, id: UUID = nonce) = query(test, bytes = frame(4, id))
+
+    fun application(): Pair<Int, Boolean> {
+        val data = replies.last()
+        data.size shouldBe 19
+        data[0].toInt() shouldBe 2
+        (data[18].toInt() in 0..1) shouldBe true
+        return data[17].toInt() to (data[18] == 1.toByte())
+    }
+
+    fun statuses(): List<Int> = replies.map { data ->
+        data.size shouldBe if (data[0] == 2.toByte()) 19 else 17
+        data.take(17) shouldBe frame(data[0], nonce).toList()
+        data[0].toInt()
+    }
 }
 
 private class PackTest(root: Path, val scheduler: TestTaskScheduler = TestTaskScheduler()) {

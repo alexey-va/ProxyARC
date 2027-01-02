@@ -27,6 +27,7 @@ import ru.arc.velocity.listeners.ChatListener
 import ru.arc.velocity.listeners.CommandVisibilityListener
 import ru.arc.velocity.listeners.ConnectionDiagnosticsListener
 import ru.arc.velocity.listeners.JoinListener
+import ru.arc.velocity.listeners.PACK_GUARD_CHANNEL
 import ru.arc.velocity.listeners.PackMirror
 import ru.arc.velocity.listeners.RequiredResourcePackListener
 import ru.arc.velocity.listeners.RestartKickListener
@@ -91,6 +92,7 @@ object ListenersModule : PluginModule {
         register(JoinListener(announcementService))
         val packs = RequiredResourcePackListener(Velocity.requireDataFolder(), Tasks.scheduler, Velocity.requireLogger())
         requiredPack = packs
+        server.channelRegistrar.register(PACK_GUARD_CHANNEL)
         register(packs)
         mirror = PackMirror.start(server, plugin, packs, Tasks.scheduler, Velocity.requireLogger())
         register(ChatListener(firstJoinData))
@@ -127,6 +129,7 @@ object ListenersModule : PluginModule {
         mirror = null
         requiredPack?.close()
         requiredPack = null
+        server?.channelRegistrar?.unregister(PACK_GUARD_CHANNEL)
         server?.channelRegistrar?.unregister(ProxyIgnores.channel)
         ProxyIgnores.close()
         ingressSessions?.close()

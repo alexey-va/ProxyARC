@@ -3,11 +3,14 @@ package ru.arc.velocity.listeners
 import com.velocitypowered.api.event.PostOrder
 import com.velocitypowered.api.event.Subscribe
 import com.velocitypowered.api.event.connection.DisconnectEvent
+import com.velocitypowered.api.event.connection.PluginMessageEvent
 import com.velocitypowered.api.event.player.PlayerResourcePackStatusEvent
 import com.velocitypowered.api.event.player.PlayerResourcePackStatusEvent.Status
 import com.velocitypowered.api.event.player.ServerPostConnectEvent
 import com.velocitypowered.api.network.ProtocolVersion
 import com.velocitypowered.api.proxy.Player
+import com.velocitypowered.api.proxy.ServerConnection
+import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier
 import com.velocitypowered.api.proxy.player.ResourcePackInfo
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.TextColor
@@ -15,11 +18,14 @@ import org.slf4j.Logger
 import ru.arc.config.ConfigFileSnapshot
 import ru.arc.core.ScheduledTask
 import ru.arc.core.TaskScheduler
+import java.nio.ByteBuffer
 import java.nio.file.Path
 import java.time.Instant
 import java.util.HexFormat
 import java.util.IdentityHashMap
 import java.util.UUID
+
+internal val PACK_GUARD_CHANNEL = MinecraftChannelIdentifier.from("arc:pack_guard")
 
 /**
  * VelocityResourcepacks owns offers. Its global variants are ordered by minimum client protocol.
@@ -47,10 +53,20 @@ internal class RequiredResourcePackListener(
     }
 
     private enum class Phase { OFFERED, LOADING, APPLIED }
-    private class Visit(val pack: Variant, val phase: Phase, val deadline: Long, val applied: ResourcePackInfo? = null) {
+    private class Subscription(val backend: ServerConnection, val nonce: UUID)
+    private class Visit(
+        val pack: Variant,
+        val phase: Phase,
+        val deadline: Long,
+        val applied: ResourcePackInfo? = null,
+        val appliedAt: Long = 0L,
+    ) {
         var timer: ScheduledTask? = null
         var mirror: MirrorOffer? = null
         var retried = false
+        var guard: Subscription? = null
+        var guarded = false
+        var moved = false
     }
 
     private val variants = try {
@@ -79,7 +95,12 @@ internal class RequiredResourcePackListener(
     @Synchronized
     fun onConnected(event: ServerPostConnectEvent) {
         val player = event.player
-        if (closed || !player.isActive || player.currentServer.isEmpty || player in visits) return
+        if (closed || !player.isActive) return
+        val server = player.currentServer.orElse(null) ?: return
+        visits[player]?.let { visit ->
+            if (visit.guard?.backend !== server) visit.guard = null
+            return
+        }
         val protocol = player.protocolVersion.protocol
         val pack = variants.firstOrNull { protocol >= it.protocol }
         if (pack == null) {
@@ -87,6 +108,62 @@ internal class RequiredResourcePackListener(
             return
         }
         track(player, pack, Phase.OFFERED)
+    }
+
+    // Both directions use one byte followed by the two big-endian longs of Paper's per-join nonce.
+    @Subscribe(order = PostOrder.FIRST, async = false)
+    @Synchronized
+    fun onPluginMessage(event: PluginMessageEvent) {
+        if (event.identifier != PACK_GUARD_CHANNEL) return
+        event.result = PluginMessageEvent.ForwardResult.handled()
+        val source = event.source as? ServerConnection ?: return
+        val player = source.player
+        if (event.target !== player || !player.isActive || player.currentServer.orElse(null) !== source) return
+        val visit = visits[player] ?: return
+        val data = event.data
+        if (data.size != FRAME_SIZE) return
+        val input = ByteBuffer.wrap(data, 1, 16)
+        val nonce = UUID(input.long, input.long)
+        val previous = visit.guard
+        when (data[0]) {
+            QUERY -> {
+                if (previous?.backend !== source || previous.nonce != nonce) {
+                    visit.guard = Subscription(source, nonce)
+                }
+                sendGuardStatus(player, visit)
+            }
+            MOVED -> if (visit.phase == Phase.APPLIED && previous?.backend === source && previous.nonce == nonce) {
+                visit.moved = true
+            }
+        }
+    }
+
+    // Called under the same monitor as phase changes, so a query cannot overtake the applied notification.
+    private fun sendGuardStatus(player: Player, visit: Visit, now: Long = elapsedMillis()) {
+        val guard = visit.guard ?: return
+        if (!player.isActive || player.currentServer.orElse(null) !== guard.backend) {
+            visit.guard = null
+            return
+        }
+        val remaining = (GRACE_MILLIS - (now - visit.appliedAt)).coerceIn(0L, GRACE_MILLIS)
+        val status = when {
+            visit.phase != Phase.APPLIED -> PENDING
+            // A late first query can come from an older backend that never tracked this offer.
+            remaining > 0L || (visit.guarded && !visit.moved) -> APPLIED
+            else -> ALREADY_APPLIED
+        }
+        if (status != ALREADY_APPLIED) visit.guarded = true
+        val frame = ByteBuffer.allocate(if (status == APPLIED) FRAME_SIZE + 2 else FRAME_SIZE)
+            .put(status).putLong(guard.nonce.mostSignificantBits).putLong(guard.nonce.leastSignificantBits)
+        if (status == APPLIED) {
+            frame.put(((remaining + 49L) / 50L).toByte()).put(if (visit.moved) 1 else 0)
+        }
+        try {
+            guard.backend.sendPluginMessage(PACK_GUARD_CHANNEL, frame.array())
+        } catch (_: IllegalStateException) {
+            // A backend can close between the identity check and the write. Paper retries its query.
+            visit.guard = null
+        }
     }
 
     // Bind the allowed URL to the actual connection. A later manifest update must not
@@ -118,14 +195,19 @@ internal class RequiredResourcePackListener(
                 if (visit.phase != Phase.LOADING && visit.applied !== event.packInfo) track(player, visit.pack, Phase.LOADING)
             }
             Status.SUCCESSFUL -> {
+                if (visit.applied === event.packInfo) return
                 visit.timer?.cancel()
                 if (visit.mirror?.matches(checkNotNull(event.packInfo)) == true) {
                     log.info("Classic pack applied route=mirror protocol={}", player.protocolVersion.protocol)
                 }
-                visits[player] = Visit(visit.pack, Phase.APPLIED, 0L, event.packInfo).also {
+                val applied = Visit(visit.pack, Phase.APPLIED, 0L, event.packInfo, elapsedMillis()).also {
                     it.mirror = visit.mirror
                     it.retried = visit.retried
+                    it.guard = visit.guard
+                    it.guarded = visit.phase != Phase.APPLIED && visit.guarded
                 }
+                visits[player] = applied
+                sendGuardStatus(player, applied, applied.appliedAt)
             }
             Status.FAILED_DOWNLOAD -> {
                 val mirror = visit.mirror
@@ -168,12 +250,15 @@ internal class RequiredResourcePackListener(
             previous.timer?.cancel()
             visit.mirror = previous.mirror
             visit.retried = previous.retried
+            visit.guard = previous.guard
+            visit.guarded = previous.phase != Phase.APPLIED && previous.guarded
         }
         visit.timer = scheduler.runLater(seconds * 20L) {
             synchronized(this) {
                 if (visits[player] === visit) reject(player, TIMED_OUT, "timeout")
             }
         }
+        sendGuardStatus(player, visit)
     }
 
     private fun reject(player: Player, message: Component, reason: String) {
@@ -198,6 +283,14 @@ internal class RequiredResourcePackListener(
     }
 
     private companion object {
+        const val FRAME_SIZE = 17
+        const val QUERY: Byte = 0
+        const val PENDING: Byte = 1
+        const val APPLIED: Byte = 2
+        const val ALREADY_APPLIED: Byte = 3
+        const val MOVED: Byte = 4
+        const val GRACE_MILLIS = 3_000L
+
         // generatehashes rewrites numeric protocols as release names and omits the fallback's version.
         // The build's Velocity API predates the releases supported by the production proxy.
         fun minimumProtocol(version: String?): Int = when (version) {
