@@ -229,6 +229,66 @@ class RequiredResourcePackListenerTest : FreeSpec({
         next.statuses() shouldBe listOf(2, 2, 3)
     }
 
+    "an explicit action ends grace immediately across a switch and only for the current offer" {
+        val test = PackTest(root)
+        val player = test.player()
+        val pack = test.lobby(player)
+        test.status(player, Status.SUCCESSFUL, info = pack)
+        val spawn = GuardBackend(player)
+        test.connect(player)
+        spawn.query(test)
+        spawn.application() shouldBe (60 to false)
+        spawn.release(test)
+        spawn.move(test)
+        test.status(player, Status.SUCCESSFUL, info = pack)
+        spawn.statuses() shouldBe listOf(2)
+        test.advance(50)
+        val next = GuardBackend(player)
+        test.transfer(player)
+        next.query(test)
+        next.statuses() shouldBe listOf(3)
+
+        val reload = offer(NATIVE)
+        test.status(player, Status.ACCEPTED, info = reload)
+        test.status(player, Status.SUCCESSFUL, info = reload)
+        next.statuses() shouldBe listOf(3, 1, 2)
+        next.application() shouldBe (60 to false)
+        next.release(test)
+        next.query(test)
+        next.statuses().last() shouldBe 3
+    }
+
+    "release requires an applied pack, a current subscription and a matching server frame" {
+        val test = PackTest(root)
+        val player = test.player()
+        val spawn = GuardBackend(player)
+        test.connect(player)
+        spawn.query(test)
+        spawn.release(test)
+        test.status(player, Status.SUCCESSFUL)
+        spawn.application() shouldBe (60 to false)
+
+        val current = GuardBackend(player)
+        test.transfer(player)
+        current.release(test)
+        current.query(test)
+        spawn.release(test)
+        current.release(test, spawn.nonce)
+        current.query(test, frame(5, current.nonce).copyOf(18))
+        current.query(test, frame(5, current.nonce), test.player(id = player.uniqueId))
+        val forged = PluginMessageEvent(player, current.connection, PACK_GUARD_CHANNEL, frame(5, current.nonce))
+        test.listener.onPluginMessage(forged)
+        forged.result.isAllowed shouldBe false
+        current.query(test)
+        current.application() shouldBe (60 to false)
+        test.advance(3_000)
+        current.query(test)
+        current.application() shouldBe (0 to false)
+        current.release(test)
+        current.query(test)
+        current.statuses().last() shouldBe 3
+    }
+
     "a first query after three seconds on a connection from an older backend needs no new movement" {
         val test = PackTest(root)
         val player = test.player()
@@ -603,6 +663,7 @@ private class GuardBackend(val player: Player) {
         PluginMessageEvent(connection, target, channel, bytes).also(test.listener::onPluginMessage)
 
     fun move(test: PackTest, id: UUID = nonce) = query(test, bytes = frame(4, id))
+    fun release(test: PackTest, id: UUID = nonce) = query(test, bytes = frame(5, id))
 
     fun application(): Pair<Int, Boolean> {
         val data = replies.last()

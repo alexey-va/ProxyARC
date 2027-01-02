@@ -70,6 +70,7 @@ internal class RequiredResourcePackListener(
         var guard: Subscription? = null
         var guarded = false
         var moved = false
+        var released = false
 
         fun stop() {
             timer?.cancel()
@@ -193,8 +194,9 @@ internal class RequiredResourcePackListener(
                 }
                 sendGuardStatus(player, visit)
             }
-            MOVED -> if (visit.phase == Phase.APPLIED && previous?.backend === source && previous.nonce == nonce) {
-                visit.moved = true
+            MOVED, RELEASED -> if (visit.phase == Phase.APPLIED && previous?.backend === source && previous.nonce == nonce) {
+                // Legacy movement still observes the grace window. An explicit release is final for this offer.
+                if (data[0] == RELEASED) visit.released = true else visit.moved = true
             }
         }
     }
@@ -214,6 +216,7 @@ internal class RequiredResourcePackListener(
         val remaining = (GRACE_MILLIS - (now - visit.appliedAt)).coerceIn(0L, GRACE_MILLIS)
         val status = when {
             visit.phase != Phase.APPLIED -> PENDING
+            visit.released -> ALREADY_APPLIED
             // A late first query can come from an older backend that never tracked this offer.
             remaining > 0L || (visit.guarded && !visit.moved) -> APPLIED
             else -> ALREADY_APPLIED
@@ -368,6 +371,7 @@ internal class RequiredResourcePackListener(
         const val APPLIED: Byte = 2
         const val ALREADY_APPLIED: Byte = 3
         const val MOVED: Byte = 4
+        const val RELEASED: Byte = 5
         const val GRACE_MILLIS = 3_000L
         val SHA1 = Regex("[0-9a-f]{40}")
 
